@@ -1,5 +1,77 @@
 # HLint [![Hackage version](https://img.shields.io/hackage/v/hlint.svg?label=Hackage)](https://hackage.haskell.org/package/hlint) [![Stackage version](https://www.stackage.org/package/hlint/badge/nightly?label=Stackage)](https://www.stackage.org/package/hlint) [![Build status](https://img.shields.io/github/actions/workflow/status/ndmitchell/hlint/ci.yml?branch=master)](https://github.com/ndmitchell/hlint/actions)
 
+## Performance of this fork
+
+This fork lints code as HLint 3.10 (commit `1cc19085`) does, several times faster and with less memory, and fixes some crashes and wrong suggestions. The changes are in [PRs 1 to 20](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
+
+### Measurements
+
+GHC's `compiler/` directory (863 files, 582,353 lines) with HLint's default configuration:
+
+| Run | HLint 3.10 | This fork | Difference |
+|---|---|---|---|
+| Default settings | 159.9 s, 0.93 GB (one thread) | 5.7 s, 1.36 GB (a thread for each processor) | 28x faster |
+| One thread (`-j1`) | 159.9 s, 0.93 GB | 18.7 s, 0.53 GB | 8.5x faster |
+| A thread for each processor (`-j`) | 25.1 s, 3.72 GB | 5.8 s, 1.38 GB | 4.3x faster |
+| Instructions, one thread | 3,296 billion | 343 billion | 9.6x fewer |
+| One file (`GHC/Data/Maybe.hs`) | 126 ms, 114 MiB | 101 ms, 101 MiB | 20% faster |
+
+On GHC's `compiler/`, the fork reports 9,212 of HLint 3.10's 9,216 ideas, identical in every detail. The other 4 are "Eta reduce" ideas in a module that uses `Strict`, which [#16](https://github.com/rgoomar/hlint/pull/16) removes because they would change when the program evaluates arguments. The crash fixes only change the output where HLint 3.10 stopped or never finished.
+
+On the machine used for these measurements, 10 threads are faster than one for each processor: `-j10` takes 3.5 s and 1.03 GB. With more threads, the operating system deschedules threads far more often, and each garbage collection has to wait for every thread to stop.
+
+### The changes
+
+Performance, with identical output:
+
+| PR | Change | Effect on GHC's `compiler/` |
+|---|---|---|
+| [#2](https://github.com/rgoomar/hlint/pull/2) | Compile the match rules once per run | 3% fewer instructions |
+| [#3](https://github.com/rgoomar/hlint/pull/3) | Index the match rules by the names they require | 39% fewer instructions |
+| [#4](https://github.com/rgoomar/hlint/pull/4) | Index the match rules by the constructor at their root too | 4.8% fewer instructions |
+| [#5](https://github.com/rgoomar/hlint/pull/5) | Replace Uniplate with a traversal that prunes GHC's syntax tree | 40% fewer instructions, peak memory 4.1 GB to 2.4 GB |
+| [#6](https://github.com/rgoomar/hlint/pull/6) | Re-associate operators with the pruning traversal | 2.5% fewer instructions |
+| [#7](https://github.com/rgoomar/hlint/pull/7) | Unify without pair casts or `gzip`, and skip `astEq` for different trees | 9% fewer instructions |
+| [#8](https://github.com/rgoomar/hlint/pull/8) | Share per-module hint work between declarations, and match `[Char]` directly | 2.5% fewer instructions on its own, 23% once the other changes are in |
+| [#9](https://github.com/rgoomar/hlint/pull/9) | Build the parser's `DynFlags` once for each list of extensions | One-file run 119 ms to 97 ms |
+| [#10](https://github.com/rgoomar/hlint/pull/10) | Filter and evaluate each file's ideas in the thread that linted it | Peak memory with `-j` 3.9 GB to 2.7 GB |
+
+Crashes and hangs:
+
+| PR | Change | HLint issue |
+|---|---|---|
+| [#11](https://github.com/rgoomar/hlint/pull/11) | Report a file that is not UTF-8 as a parse error | 1595, 1145 |
+| [#12](https://github.com/rgoomar/hlint/pull/12) | Do not enter a directory again through a symbolic link | 1443 |
+| [#13](https://github.com/rgoomar/hlint/pull/13) | Accept `-XSafe`, `-XTrustworthy` and `-XUnsafe` | 1200 |
+| [#14](https://github.com/rgoomar/hlint/pull/14) | Report an `#error` directive as a parse error | 371 |
+
+Defaults:
+
+| PR | Change |
+|---|---|
+| [#15](https://github.com/rgoomar/hlint/pull/15) | Lint with a thread for each processor by default, but never more threads than files |
+
+Wrong suggestions:
+
+| PR | Change | HLint issue |
+|---|---|---|
+| [#16](https://github.com/rgoomar/hlint/pull/16) | Skip the hints that `Strict` or `RebindableSyntax` make wrong | 1414, 1559 |
+| [#17](https://github.com/rgoomar/hlint/pull/17) | Suggest `max` and `min` with the arguments that agree when the arguments are equal | 1709 |
+| [#18](https://github.com/rgoomar/hlint/pull/18) | Count an `OPAQUE` pragma as `NOINLINE` | 1705 |
+| [#19](https://github.com/rgoomar/hlint/pull/19) | No "decreases laziness" note for a newtype under `StrictData` | 285 |
+| [#20](https://github.com/rgoomar/hlint/pull/20) | Keep a qualifier in a monad comprehension | 1261 |
+
+[#1](https://github.com/rgoomar/hlint/pull/1) fixes two hints that HLint reported on its own source, which made CI fail.
+
+### How it was measured
+
+- Machine: Apple Silicon with 6 performance and 12 efficiency cores, macOS. Both builds use GHC 9.10.3 and `ghc-lib-parser` 9.12.
+- The runs lint from a directory without `.hlint.yaml`, so HLint's default configuration applies.
+- Each comparison alternates the two builds and gives the median of 3 runs, except the one-thread comparison, which is one run of each build (HLint 3.10 takes 160 s). One-file times are the mean of 40 runs with `hyperfine`.
+- Peak memory is the maximum resident set size, and instructions are the instructions retired, both from `/usr/bin/time -l`.
+
+---
+
 HLint is a tool for suggesting possible improvements to Haskell code. These suggestions include ideas such as using alternative functions, simplifying code and spotting redundancies. This document is structured as follows:
 
 * [Installing and running HLint](./README.md#installing-and-running-hlint)
