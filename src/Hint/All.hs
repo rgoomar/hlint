@@ -76,7 +76,7 @@ builtin x = case x of
     HintStutter    -> decl stutterHint
     where
         wrap = timed "Hint" (drop 4 $ show x) . forceList
-        decl f = mempty{hintDecl=const $ \a b c -> wrap $ f a b c}
+        decl f = mempty{hintDecl=const $ \a b -> let g = f a b in wrap . g}
         modu f = mempty{hintModule=const $ \a b -> wrap $ f a b}
         mods f = mempty{hintModules=const $ wrap . f}
 
@@ -89,6 +89,7 @@ resolveHints :: [Either HintBuiltin HintRule] -> Hint
 resolveHints xs =
   mconcat $ mempty{hintDecl=const match} : map builtin (nubOrd lefts)
   where (lefts,rights) = partitionEithers xs
+        -- Compiled once, and shared by every declaration this 'Hint' is applied to.
         matcher = readMatch rights
         -- With RebindableSyntax, rules that rewrite if or do are wrong.
         rebindableMatcher = readMatch $ filter (not . usesRebindableSyntax) rights
