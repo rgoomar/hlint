@@ -74,7 +74,7 @@ builtin x = case x of
     HintStutter    -> decl stutterHint
     where
         wrap = timed "Hint" (drop 4 $ show x) . forceList
-        decl f = mempty{hintDecl=const $ \a b c -> wrap $ f a b c}
+        decl f = mempty{hintDecl=const $ \a b -> let g = f a b in wrap . g}
         modu f = mempty{hintModule=const $ \a b -> wrap $ f a b}
         mods f = mempty{hintModules=const $ wrap . f}
 
@@ -85,8 +85,10 @@ builtinHints = [(drop 4 $ show h, builtin h) | h <- enumerate]
 -- | Transform a list of 'HintBuiltin' or 'HintRule' into a 'Hint'.
 resolveHints :: [Either HintBuiltin HintRule] -> Hint
 resolveHints xs =
-  mconcat $ mempty{hintDecl=const $ readMatch rights} : map builtin (nubOrd lefts)
+  mconcat $ mempty{hintDecl=const matcher} : map builtin (nubOrd lefts)
   where (lefts,rights) = partitionEithers xs
+        -- Compiled once, and shared by every declaration this 'Hint' is applied to.
+        matcher = readMatch rights
 
 -- | Transform a list of 'HintRule' into a 'Hint'.
 hintRules :: [HintRule] -> Hint
