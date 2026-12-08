@@ -93,7 +93,7 @@ import A hiding (x, y, z)
 import Hint.Type(ModuHint,ModuleEx(..),DeclHint,Idea(..),rawIdea,warn)
 import Config.Type
 
-import Data.Generics.Uniplate.DataOnly
+import GHC.Util.Uniplate
 import Data.List.Extra
 import Data.Map qualified as Map
 import Data.Map (Map)
@@ -113,7 +113,7 @@ smellModuleHint settings scope m =
   manyImportsHint sm imports ++
   concatMap (explicitImportLengthHint sm) imports
 
-manyImportsHint :: Map.Map SmellType Int -> [LImportDecl GhcPs] -> [Idea]
+manyImportsHint :: Map SmellType Int -> [LImportDecl GhcPs] -> [Idea]
 manyImportsHint sm imports =
   case Map.lookup SmellManyImports sm of
     Just n | length imports >= n ->
@@ -125,7 +125,7 @@ manyImportsHint sm imports =
         f = trimStart . unsafePrettyPrint
     _ -> []
 
-explicitImportLengthHint :: Map.Map SmellType Int -> LImportDecl GhcPs -> [Idea]
+explicitImportLengthHint :: Map SmellType Int -> LImportDecl GhcPs -> [Idea]
 explicitImportLengthHint sm imp@(L _ decl) =
   case Map.lookup SmellManyExplicitImports sm of
     Just limit ->
