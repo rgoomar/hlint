@@ -2,7 +2,7 @@
 
 ## Performance of this fork
 
-This fork lints code as HLint 3.10 (commit `1cc19085`) does, several times faster and with less memory, and fixes some crashes and wrong suggestions. The changes are in [PRs 1 to 20](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
+This fork lints code as HLint 3.10 (commit `1cc19085`) does, several times faster and with less memory, and fixes some crashes and wrong suggestions. It also includes four upstream PRs that are not merged yet. The changes are in [PRs 1 to 25](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
 
 ### Measurements
 
@@ -16,7 +16,7 @@ GHC's `compiler/` directory (863 files, 582,353 lines) with HLint's default conf
 | Instructions, one thread | 3,296 billion | 343 billion | 9.6x fewer |
 | One file (`GHC/Data/Maybe.hs`) | 126 ms, 114 MiB | 101 ms, 101 MiB | 20% faster |
 
-On GHC's `compiler/`, the fork reports 9,212 of HLint 3.10's 9,216 ideas, identical in every detail. The other 4 are "Eta reduce" ideas in a module that uses `Strict`, which [#16](https://github.com/rgoomar/hlint/pull/16) removes because they would change when the program evaluates arguments. The crash fixes only change the output where HLint 3.10 stopped or never finished.
+On GHC's `compiler/`, the fork reports 9,212 of HLint 3.10's 9,216 ideas, identical in every detail. The other 4 are "Eta reduce" ideas in a module that uses `Strict`, which [#16](https://github.com/rgoomar/hlint/pull/16) removes because they would change when the program evaluates arguments. The fork also reports 120 "Use underscore" suggestions, because [#23](https://github.com/rgoomar/hlint/pull/23) lets hints see the extensions that HLint parses with, and `NumericUnderscores` is one of them. The crash fixes only change the output where HLint 3.10 stopped or never finished.
 
 On the machine used for these measurements, 10 threads are faster than one for each processor: `-j10` takes 3.5 s and 1.03 GB. With more threads, the operating system deschedules threads far more often, and each garbage collection has to wait for every thread to stop.
 
@@ -60,6 +60,15 @@ Wrong suggestions:
 | [#18](https://github.com/rgoomar/hlint/pull/18) | Count an `OPAQUE` pragma as `NOINLINE` | 1705 |
 | [#19](https://github.com/rgoomar/hlint/pull/19) | No "decreases laziness" note for a newtype under `StrictData` | 285 |
 | [#20](https://github.com/rgoomar/hlint/pull/20) | Keep a qualifier in a monad comprehension | 1261 |
+
+Open upstream PRs, included with only the changes needed to apply them:
+
+| PR | Change | Upstream |
+|---|---|---|
+| [#22](https://github.com/rgoomar/hlint/pull/22) | Apply every matching module restriction, so a wildcard restriction does not replace another | HLint PR 1648 |
+| [#23](https://github.com/rgoomar/hlint/pull/23) | Let hints see the extensions from the command line and configuration, such as `NumericUnderscores` for "Use underscore" | HLint PR 1618 |
+| [#24](https://github.com/rgoomar/hlint/pull/24) | Keep the sign of a negative literal in "Use underscore" under `LexicalNegation` | HLint PR 1704 |
+| [#25](https://github.com/rgoomar/hlint/pull/25) | Allow `!include` in YAML configuration files | HLint PR 1633 |
 
 [#1](https://github.com/rgoomar/hlint/pull/1) fixes two hints that HLint reported on its own source, which made CI fail.
 
