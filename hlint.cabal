@@ -68,6 +68,7 @@ library
         base == 4.*, process, filepath, directory, containers,
         unordered-containers, vector, text, bytestring,
         transformers,
+        deepseq,
         file-embed,
         utf8-string,
         data-default >= 0.3,
