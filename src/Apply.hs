@@ -1,6 +1,6 @@
 {-# LANGUAGE ImportQualifiedPost #-}
 
-module Apply(applyHints, applyHintFile, applyHintFiles) where
+module Apply(applyHints, applyHintFile, applyHintFileWith, applyHintFiles, allHints) where
 
 import Control.Applicative
 import Data.Monoid
@@ -27,11 +27,18 @@ import Timing
 
 -- | Apply hints to a single file, you may have the contents of the file.
 applyHintFile :: ParseFlags -> [Setting] -> FilePath -> Maybe String -> IO [Idea]
-applyHintFile flags s file src = do
+applyHintFile flags s = applyHintFileWith flags s (allHints s)
+
+
+-- | Like 'applyHintFile', with the hints already built by 'allHints'.
+--   Building the hints compiles every match rule, so a caller that lints
+--   many files should build them once and share them.
+applyHintFileWith :: ParseFlags -> [Setting] -> Hint -> FilePath -> Maybe String -> IO [Idea]
+applyHintFileWith flags s hints file src = do
     res <- parseModuleApply flags s file src
     pure $ case res of
         Left err -> [err]
-        Right m -> timed "Execute hints" file (forceList $ executeHints s [m])
+        Right m -> timed "Execute hints" file (forceList $ applyHintsReal s hints [m])
 
 
 -- | Apply hints to multiple files, allowing cross-file hints to fire.

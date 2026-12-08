@@ -199,9 +199,11 @@ getIdeas :: Cmd -> [Setting] -> IO [Idea]
 getIdeas cmd@CmdMain{..} settings = do
     settings <- pure $ settings ++ map (Builtin . fst) builtinHints
     let flags = cmdParseFlags cmd
+        -- Built once and shared by every file, so the match rules are compiled once per run.
+        hints = allHints settings
     ideas <- if cmdCross
         then applyHintFiles flags settings cmdFiles
-        else concat <$> parallel cmdThreads [evaluateList =<< applyHintFile flags settings x Nothing | x <- cmdFiles]
+        else concat <$> parallel cmdThreads [evaluateList =<< applyHintFileWith flags settings hints x Nothing | x <- cmdFiles]
     pure $ if not (null cmdOnly)
         then [i | i <- ideas, ideaHint i `elem` cmdOnly]
         else ideas
