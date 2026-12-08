@@ -65,8 +65,11 @@ import Language.Haskell.GhclibParserEx.GHC.Hs.ExtendInstances
 import Language.Haskell.GhclibParserEx.GHC.Utils.Outputable
 import Language.Haskell.GhclibParserEx.GHC.Types.Name.Reader
 
+-- | Compile the rules once. Apply the result to many declarations so the
+--   expansion of the rules is shared.
 readMatch :: [HintRule] -> Scope -> ModuleEx -> LHsDecl GhcPs -> [Idea]
-readMatch settings = findIdeas (concatMap readRule settings)
+readMatch settings = findIdeas rules
+  where rules = concatMap readRule settings
 
 readRule :: HintRule -> [HintRule]
 readRule m@HintRule{ hintRuleLHS=(stripLocs . unextendInstances -> hintRuleLHS)
