@@ -171,6 +171,7 @@ library
         Hint.NumLiteral
         Test.All
         Test.Annotations
+        Test.AstEq
         Test.InputOutput
         Test.Util
     ghc-options: -Wunused-binds -Wunused-imports -Worphans -Wprepositive-qualified-module
