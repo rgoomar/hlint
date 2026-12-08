@@ -168,7 +168,7 @@ readAllSettings args1 cmd@CmdMain{..} = do
 
 runHints :: [String] -> [Setting] -> Cmd -> IO [Idea]
 runHints args settings cmd@CmdMain{..} =
-    withNumCapabilities cmdThreads $ do
+    withNumCapabilities (workerCount cmd) $ do
         let outStrLn = whenNormal . putStrLn
         ideas <- getIdeas cmd settings keep
         if cmdJson then
@@ -206,10 +206,15 @@ getIdeas cmd@CmdMain{..} settings keep = do
         hints = allHints settings
     if cmdCross
         then filter keep <$> applyHintFiles flags settings cmdFiles
-        else concat <$> parallel cmdThreads [finish =<< applyHintFileWith flags settings hints x Nothing | x <- cmdFiles]
+        else concat <$> parallel (workerCount cmd) [finish =<< applyHintFileWith flags settings hints x Nothing | x <- cmdFiles]
     where
         finish :: [Idea] -> IO [Idea]
         finish = mapM (evaluate . forceIdea) . filter keep
+
+-- | Threads to lint with: no more than there are files, since each thread
+--   costs memory for its allocation area.
+workerCount :: Cmd -> Int
+workerCount CmdMain{cmdThreads, cmdFiles} = max 1 $ min cmdThreads (length cmdFiles)
 
 -- #746: run refactor even if no hint, which ensures consistent output
 -- whether there are hints or not.
