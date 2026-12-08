@@ -49,7 +49,7 @@ import Language.Haskell.GhclibParserEx.GHC.Utils.Outputable
 -- is. We advise that such constants should have a @NOINLINE@ pragma.
 -- An @OPAQUE@ pragma also prevents inlining, so it counts too (#1705).
 unsafeHint :: DeclHint
-unsafeHint _ (ModuleEx (L _ m)) = \ld@(L loc d) ->
+unsafeHint _ (ModuleEx (L _ m) _) = \ld@(L loc d) ->
   [rawIdea Hint.Type.Warning "Missing NOINLINE pragma" (locA loc)
          (unsafePrettyPrint d)
          (Just $ trimStart (unsafePrettyPrint $ gen x) ++ "\n" ++ unsafePrettyPrint d)
