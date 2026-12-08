@@ -25,6 +25,7 @@ import Hint.All
 import Test.Annotations
 import Test.AstEq
 import Test.InputOutput
+import Test.Traversal
 import Test.Util
 import System.IO.Extra
 import Language.Haskell.GhclibParserEx.GHC.Utils.Outputable
@@ -55,6 +56,9 @@ test CmdMain{..} main dataDir files = do
                                 ("src/Hint" </> name <.> "hs")
                                 (eitherToMaybe rpath)
         when useSrc $ wrap "Input/outputs" $ testInputOutput main
+        when useSrc $ wrap "Traversal" $ do
+            srcFiles <- liftIO $ filter ((== ".hs") . takeExtension) <$> listFilesRecursive "src"
+            testTraversal srcFiles
         when useSrc $ wrap "astEqExpr" $ do
             srcFiles <- liftIO $ filter ((== ".hs") . takeExtension) <$> listFilesRecursive "src"
             testAstEq srcFiles
