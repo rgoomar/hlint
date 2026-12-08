@@ -23,6 +23,7 @@ import CmdLine
 import Refact
 import Hint.All
 import Test.Annotations
+import Test.AstEq
 import Test.InputOutput
 import Test.Traversal
 import Test.Util
@@ -58,6 +59,9 @@ test CmdMain{..} main dataDir files = do
         when useSrc $ wrap "Traversal" $ do
             srcFiles <- liftIO $ filter ((== ".hs") . takeExtension) <$> listFilesRecursive "src"
             testTraversal srcFiles
+        when useSrc $ wrap "astEqExpr" $ do
+            srcFiles <- liftIO $ filter ((== ".hs") . takeExtension) <$> listFilesRecursive "src"
+            testAstEq srcFiles
 
         wrap "Hint names" $ mapM_ (\x -> do progress; testNames $ snd x) testFiles
         wrap "Hint annotations" $ forM_ testFiles $ \(file,h) -> do progress; testAnnotations h file (eitherToMaybe rpath)
