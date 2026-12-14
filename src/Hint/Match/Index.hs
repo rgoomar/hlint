@@ -34,6 +34,7 @@ module Hint.Match.Index
   , foldCandidates
   ) where
 
+import Data.Bits ((.|.), (.&.), shiftL)
 import Data.IntMap.Strict (IntMap)
 import Data.IntMap.Strict qualified as IntMap
 import Data.IntSet (IntSet)
@@ -43,6 +44,7 @@ import Data.List.Extra (merge, zipFrom, zipWithFrom)
 import Data.Ord (comparing)
 import Data.Vector (Vector)
 import Data.Vector qualified as V
+import Data.Word (Word64)
 
 import GHC.Data.FastString (FastString, uniqueOfFS)
 import GHC.Hs
@@ -67,6 +69,11 @@ data RuleIndex a = RuleIndex
   , byAnchor :: !(Vector [AnchorRule])
     -- ^ For each name id, the rules anchored on it with their root and extra
     -- required name ids. Each rule is anchored on exactly one of its required names.
+  , anchorRootMask :: !(Vector Word64)
+    -- ^ For each name id, bitmask of expression root tags that at least one
+    --   rule anchored on that name can match.
+  , globalAnchoredRoots :: !Word64
+    -- ^ Bitmask of expression root tags that at least one anchored rule can match.
   , unanchoredByRoot :: !(Vector [Int])
     -- ^ For each constructor tag at the root of a subexpression, the rules that
     -- require no names and may match it, in order.
@@ -146,15 +153,26 @@ fitsRoot ruleRoot subjRoot =
     || (ruleRoot == appRootTag && subjRoot == opRootTag)
 {-# INLINE fitsRoot #-}
 
+ruleRootMask :: Int -> Word64
+ruleRootMask rRoot
+  | rRoot == anyRootTag = (1 `shiftL` numRootTags) - 1
+  | rRoot == appRootTag = (1 `shiftL` appRootTag) .|. (1 `shiftL` opRootTag)
+  | otherwise = 1 `shiftL` rRoot
+
 buildRuleIndex :: forall a. (a -> LHsExpr GhcPs) -> [a] -> RuleIndex a
 buildRuleIndex lhsOf rules =
   let !ruleVec = V.fromList rules
       !unancIds = V.generate numRootTags (\t -> [i | (i, rt) <- unanchored, fitsRoot rt t])
       !unancRules = V.map (map (ruleVec V.!)) unancIds
+      !anchorVec = V.generate numNames (\n -> IntMap.findWithDefault [] n anchoredMap)
+      !maskVec = V.map (foldl' (\acc (AnchorRule _ rr _) -> acc .|. ruleRootMask rr) 0) anchorVec
+      !globalMask = V.foldl' (.|.) 0 maskVec
    in RuleIndex
     { ruleById = ruleVec
     , nameIds = ids
-    , byAnchor = V.generate numNames (\n -> IntMap.findWithDefault [] n anchoredMap)
+    , byAnchor = anchorVec
+    , anchorRootMask = maskVec
+    , globalAnchoredRoots = globalMask
     , unanchoredByRoot = unancIds
     , unanchoredRulesByRoot = unancRules
     }
@@ -266,11 +284,15 @@ candidates index subject = candidatesFor index (subjectNames subject) (subjectRo
 
 candidatesFor :: RuleIndex a -> IntSet -> Int -> [a]
 candidatesFor index !present !rt
-  | IntSet.null present = unanchoredRulesByRoot index V.! rt
+  | IntSet.null present || (globalAnchoredRoots index .&. rtBit) == 0 =
+      unanchoredRulesByRoot index V.! rt
   | otherwise =
       let !anchors = byAnchor index
+          !masks = anchorRootMask index
           anchoredHits = IntSet.foldr collect [] present
-          collect !n acc = foldr check acc (anchors V.! n)
+          collect !n acc
+            | (masks V.! n .&. rtBit) == 0 = acc
+            | otherwise = foldr check acc (anchors V.! n)
           check (AnchorRule i rRoot extra) acc
             | fitsRoot rRoot rt && allPresent extra = i : acc
             | otherwise = acc
@@ -284,6 +306,8 @@ candidatesFor index !present !rt
                in map (rules V.!) $ case unanchoredHere of
                     [] -> sort anchoredHits
                     _ -> merge unanchoredHere (sort anchoredHits)
+  where
+    !rtBit = 1 `shiftL` rt
 {-# INLINE candidatesFor #-}
 
 data Emit r = Empty | Emit (r -> r)
@@ -381,6 +405,19 @@ foldCandidates index root onMatch acc0 =
       ExplicitList _ es ->
         let !(# ns, ds #) = goList x 0 es
          in (# ns, mkEmit hasParent pIdx pExpr x ns 21 ds #)
+      ExplicitTuple _ args _ ->
+        let !(# ns, ds #) = goTupArgs x 0 args
+         in (# ns, mkEmit hasParent pIdx pExpr x ns 14 ds #)
+      RecordCon _ _ (HsRecFields _ flds _) ->
+        let !(# ns, ds #) = goRecFields x 0 flds
+         in (# ns, mkEmit hasParent pIdx pExpr x ns 22 ds #)
+      RecordUpd _ a flds ->
+        let !(# n0, d0 #) = go True 0 x a
+            !(# n1, d1 #) = case flds of
+              RegularRecUpdFields _ fs -> goRecFields x 1 fs
+              OverloadedRecUpdFields _ fs -> goRecFields x 1 fs
+            !ns = IntSet.union n0 n1
+         in (# ns, mkEmit hasParent pIdx pExpr x ns 23 (d0 <+> d1) #)
       HsGetField _ a _ ->
         let !(# n0, d0 #) = go True 0 x a
          in (# n0, mkEmit hasParent pIdx pExpr x n0 24 d0 #)
@@ -397,6 +434,22 @@ foldCandidates index root onMatch acc0 =
         let !(# ns, ds #) = goList x 0 (exprChildren x)
             !rt = exprRootTag e
          in (# ns, mkEmit hasParent pIdx pExpr x ns rt ds #)
+
+    goTupArgs :: LHsExpr GhcPs -> Int -> [HsTupArg GhcPs] -> (# IntSet, Emit r #)
+    goTupArgs _ _ [] = (# IntSet.empty, Empty #)
+    goTupArgs p !i (Missing _ : rest) = goTupArgs p i rest
+    goTupArgs p !i (Present _ c : rest) =
+      let !(# n0, d0 #) = go True i p c
+          !(# n1, d1 #) = goTupArgs p (i + 1) rest
+       in (# IntSet.union n0 n1, d0 <+> d1 #)
+
+    goRecFields :: LHsExpr GhcPs -> Int -> [LocatedA (HsFieldBind lhs (LHsExpr GhcPs))] -> (# IntSet, Emit r #)
+    goRecFields _ _ [] = (# IntSet.empty, Empty #)
+    goRecFields p !i [L _ (HsFieldBind _ _ c _)] = go True i p c
+    goRecFields p !i (L _ (HsFieldBind _ _ c _) : rest) =
+      let !(# n0, d0 #) = go True i p c
+          !(# n1, d1 #) = goRecFields p (i + 1) rest
+       in (# IntSet.union n0 n1, d0 <+> d1 #)
 
     goList :: LHsExpr GhcPs -> Int -> [LHsExpr GhcPs] -> (# IntSet, Emit r #)
     goList _ _ [] = (# IntSet.empty, Empty #)

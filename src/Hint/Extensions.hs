@@ -328,8 +328,17 @@ extensionsHint _ x
     extensions :: Set Extension
     extensions = Set.fromList (modParsedExts x)
 
-    -- Collect all extension-usage facts in a single direct pass over the module.
-    !(Facts !bits !modDerives) = collectFacts (ghcModule x)
+    -- Only traverse the module AST if at least one listed (or implied) extension
+    -- has an actual AST check; and stop walking declarations once every needed
+    -- bit has been found (when Derives are not needed).
+    !(needBits, needDerives) = neededFacts extensions
+    stopMask = if needDerives then maxBound else needBits
+
+    -- Collect extension-usage facts in a single direct pass over the module.
+    !(Facts !bits !modDerives) =
+      if needBits == 0 && not needDerives
+        then Facts 0 mempty
+        else collectFacts stopMask (ghcModule x)
 
     usedTH :: Bool
     usedTH = hasBit bTemplateHaskell bits
@@ -447,6 +456,67 @@ setIf True b m = m .|. b
 setIf False _ m = m
 {-# INLINE setIf #-}
 
+extBit :: Extension -> Word64
+extBit = \case
+  NumDecimals                -> bNumDecimals
+  RecursiveDo                -> bRecursiveDo
+  ParallelListComp           -> bParallelListComp
+  FunctionalDependencies     -> bFunDeps
+  ImplicitParams             -> bImplicitParams
+  TypeApplications           -> bTypeApplications
+  EmptyDataDecls             -> bEmptyDataDecls
+  TypeData                   -> bTypeData
+  EmptyCase                  -> bEmptyCase
+  KindSignatures             -> bKindSignatures
+  BangPatterns               -> bBangPatterns
+  TemplateHaskell            -> bTemplateHaskell
+  TemplateHaskellQuotes      -> bTemplateHaskellQuotes
+  ForeignFunctionInterface   -> bFFI
+  PatternGuards              -> bPatternGuards
+  StandaloneDeriving         -> bStandaloneDeriving
+  TypeOperators              -> bTypeOperators
+  RecordWildCards            -> bRecordWildCards
+  NamedFieldPuns             -> bNamedFieldPuns
+  UnboxedTuples              -> bUnboxedTuples
+  PackageImports             -> bPackageImports
+  QuasiQuotes                -> bQuasiQuotes
+  ViewPatterns               -> bViewPatterns
+  InstanceSigs               -> bInstanceSigs
+  DefaultSignatures          -> bDefaultSignatures
+  MultiWayIf                 -> bMultiWayIf
+  NumericUnderscores         -> bNumericUnderscores
+  LambdaCase                 -> bLambdaCase
+  TupleSections              -> bTupleSections
+  OverloadedStrings          -> bOverloadedStrings
+  OverloadedLists            -> bOverloadedLists
+  OverloadedLabels           -> bOverloadedLabels
+  Arrows                     -> bArrows
+  TransformListComp          -> bTransformListComp
+  MagicHash                  -> bMagicHash
+  PatternSynonyms            -> bPatternSynonyms
+  ImportQualifiedPost        -> bImportQualifiedPost
+  StandaloneKindSignatures   -> bStandaloneKindSignatures
+  OverloadedRecordDot        -> bOverloadedRecordDot
+  _                          -> 0
+
+extNeedsDerives :: Extension -> Bool
+extNeedsDerives = \case
+  DeriveLift                 -> True
+  DeriveAnyClass             -> True
+  DeriveDataTypeable         -> True
+  DeriveFunctor              -> True
+  DeriveFoldable             -> True
+  DeriveTraversable          -> True
+  DeriveGeneric              -> True
+  GeneralizedNewtypeDeriving -> True
+  _                          -> False
+
+neededFacts :: Set Extension -> (Word64, Bool)
+neededFacts exts = foldl' step (0, False) allExts
+  where
+    allExts = concatMap (\e -> e : fst (extensionImplies e)) (Set.toList exts)
+    step (!b, !d) e = (b .|. extBit e, d || extNeedsDerives e)
+
 extUsed :: Word64 -> Derives -> Extension -> Bool
 extUsed bits d = \case
   NumDecimals                -> hasBit bNumDecimals bits
@@ -559,13 +629,19 @@ checkOverLitVal val !m = case val of
   _ -> m
 {-# INLINE checkOverLitVal #-}
 
-collectFacts :: Located (HsModule GhcPs) -> Facts
-collectFacts (L _ modu) =
+collectFacts :: Word64 -> Located (HsModule GhcPs) -> Facts
+collectFacts !stopMask (L _ modu) =
   let !m0 = maybe 0 (foldl' (flip goIE) 0 . unLoc) (hsmodExports modu)
       !m1 = foldl' (flip goImport) m0 (hsmodImports modu)
-      !(m2, ds) = foldl' (\(acc, dacc) d -> goDecl False d acc dacc) (m1, mempty) (hsmodDecls modu)
+      !(m2, ds) = goDecls m1 mempty (hsmodDecls modu)
    in Facts m2 ds
   where
+    goDecls !m !ds [] = (m, ds)
+    goDecls !m !ds (d : rest)
+      | (m .&. stopMask) == stopMask = (m, ds)
+      | otherwise =
+          let !(m', ds') = goDecl False d m ds
+           in goDecls m' ds' rest
     goImport :: LImportDecl GhcPs -> Word64 -> Word64
     goImport (L _ imp) !m =
       let !m1 = setIf (case ideclPkgQual imp of RawPkgQual _ -> True; _ -> False) bPackageImports m
