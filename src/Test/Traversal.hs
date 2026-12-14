@@ -69,6 +69,7 @@ checkModule m =
             [ "Traverse.declTopPats" | shape (U.childrenBi d :: [LPat GhcPs]) /= shape (T.declTopPats d) ] ++
             [ "Traverse.declTopTypes" | shape (U.childrenBi d :: [LHsType GhcPs]) /= shape (T.declTopTypes d) ] ++
             [ "Traverse.declAllBinds" | shape (U.universeBi d :: [HsBind GhcPs]) /= shape (T.declAllBinds d) ] ++
+            [ "Traverse.declAllRdrNames" | shape (U.universeBi d :: [LocatedN RdrName]) /= shape (T.declAllRdrNames d) ] ++
             [ "Traverse.declConDeclFields" | shape (U.childrenBi d :: [LConDeclField GhcPs]) /= shape (T.declConDeclFields d) ] ++
             [ "Traverse.patChildren" | p <- U.universeBi d :: [LPat GhcPs], shape (U.children p) /= shape (T.patChildren p) ] ++
             [ "Traverse.typeChildren" | t <- U.universeBi d :: [LHsType GhcPs], shape (U.children t) /= shape (T.typeChildren t) ]
