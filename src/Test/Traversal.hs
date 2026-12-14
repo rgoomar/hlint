@@ -15,6 +15,7 @@ import GHC.Hs
 import GHC.Types.Name.Reader
 import GHC.Types.SrcLoc
 import GHC.All
+import GHC.Util.Traverse qualified as T
 import GHC.Util.Uniplate qualified as F
 import Test.Util
 
@@ -55,11 +56,23 @@ checkModule m =
         , biCheck (Proxy :: Proxy (LStmt GhcPs (LHsExpr GhcPs))) "module/LStmt"
         , biCheck (Proxy :: Proxy (HsDataDefn GhcPs)) "module/HsDataDefn"
         , ("transformBi id", transformCheck)
+        , ("Traverse.moduleAnnDecls", shape (U.universeBi m :: [AnnDecl GhcPs]) == shape (T.moduleAnnDecls m))
         ]
     , not ok
     ] ++
-    concat [exprChecks e | e <- U.childrenBi m]
+    concat [exprChecks e | e <- U.childrenBi m] ++
+    concat [declChecks d | d <- hsmodDecls (unLoc m)]
     where
+        declChecks :: LHsDecl GhcPs -> [String]
+        declChecks d =
+            [ "Traverse.declTopExprs" | shape (U.childrenBi d :: [LHsExpr GhcPs]) /= shape (T.declTopExprs d) ] ++
+            [ "Traverse.declTopPats" | shape (U.childrenBi d :: [LPat GhcPs]) /= shape (T.declTopPats d) ] ++
+            [ "Traverse.declTopTypes" | shape (U.childrenBi d :: [LHsType GhcPs]) /= shape (T.declTopTypes d) ] ++
+            [ "Traverse.declAllBinds" | shape (U.universeBi d :: [HsBind GhcPs]) /= shape (T.declAllBinds d) ] ++
+            [ "Traverse.declConDeclFields" | shape (U.childrenBi d :: [LConDeclField GhcPs]) /= shape (T.declConDeclFields d) ] ++
+            [ "Traverse.patChildren" | p <- U.universeBi d :: [LPat GhcPs], shape (U.children p) /= shape (T.patChildren p) ] ++
+            [ "Traverse.typeChildren" | t <- U.universeBi d :: [LHsType GhcPs], shape (U.children t) /= shape (T.typeChildren t) ]
+
         biCheck :: forall to . Data to => Proxy to -> String -> (String, Bool)
         biCheck _ name =
             ( name
@@ -78,7 +91,9 @@ exprChecks :: LHsExpr GhcPs -> [String]
 exprChecks e =
     [ "expression children" | shape (U.children e) /= shape (F.children e) ] ++
     [ "expression universe" | shape (U.universe e) /= shape (F.universe e) ] ++
-    [ "expression holes" | map (shape1 . fst) (U.holes e) /= map (shape1 . fst) (F.holes e) ]
+    [ "expression holes" | map (shape1 . fst) (U.holes e) /= map (shape1 . fst) (F.holes e) ] ++
+    [ "Traverse.exprChildren" | shape (U.children e) /= shape (T.exprChildren e) ] ++
+    [ "Traverse.exprUniverse" | shape (U.universe e) /= shape (T.exprUniverse e) ]
 
 -- | A cheap structural fingerprint: the constructor of each value and the
 -- number of names inside it.
