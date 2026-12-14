@@ -66,7 +66,10 @@ applyHintsReal settings hints_ ms = concat $
               (concat [order (maybeToList $ declName d) $ decHints d | d <- hsmodDecls $ unLoc $ ghcModule m])
     | (nm,m) <- mns
     , let mname = modName (ghcModule m)
-    , let classifiers = cls ++ mapMaybe readPragma (moduleAnnDecls (ghcModule m)) ++ concatMap readComment (ghcComments m)
+    , let anns = if hasDecBracket m
+                   then moduleAnnDecls (ghcModule m)
+                   else [a | L _ (AnnD _ a) <- hsmodDecls (unLoc (ghcModule m))]
+    , let classifiers = cls ++ mapMaybe readPragma anns ++ (if hasInterestingComments m then concatMap readComment (ghcComments m) else [])
     , seq (length classifiers) True -- to force any errors from readPragma or readComment
     , let decHints = hintDecl hints settings nm m -- partially apply
     , let filterSound = soundFilter m
