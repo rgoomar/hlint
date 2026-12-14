@@ -98,8 +98,9 @@ data CompiledRestrictItem = CompiledRestrictItem
     ,criAsRequired :: !(Alt Maybe Bool)
     ,criImportStyle :: !(Alt Maybe RestrictImportStyle)
     ,criQualifiedStyle :: !(Alt Maybe QualifiedStyle)
-    ,criWithin :: ![(WildcardMatcher, WildcardMatcher)]
-    ,criRestrictIdents :: !CompiledRestrictIdents
+    -- Lazy: only compiled when this module/pragma restriction is actually hit.
+    ,criWithin :: [(WildcardMatcher, WildcardMatcher)]
+    ,criRestrictIdents :: CompiledRestrictIdents
     ,criMessage :: !(Maybe String)
     }
 
@@ -143,7 +144,8 @@ instance Semigroup RestrictFunction where
 
 data CompiledRestrictFunEntry = CompiledRestrictFunEntry
     {crfeModule :: !(Maybe ModuleName)
-    ,crfeWithin :: ![(WildcardMatcher, WildcardMatcher)]
+    -- Lazy: only compiled when a file actually references this restricted function.
+    ,crfeWithin :: [(WildcardMatcher, WildcardMatcher)]
     ,crfeMessage :: !(Maybe String)
     ,crfeTypeApp :: !(Maybe (Max (Arg Int RestrictTypeApp)))
     }

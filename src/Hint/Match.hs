@@ -74,13 +74,11 @@ readMatch settings = findIdeas index
   where index = buildRuleIndex (unextendInstances . hintRuleLHS) (concatMap readRule settings)
 
 readRule :: HintRule -> [HintRule]
-readRule m@HintRule{ hintRuleLHS=(stripLocs . unextendInstances -> hintRuleLHS)
-                    , hintRuleRHS=(stripLocs . unextendInstances -> hintRuleRHS)
-                    , hintRuleSide=((stripLocs . unextendInstances <$>) -> hintRuleSide)
-                    } =
-   (:) m{ hintRuleLHS=extendInstances hintRuleLHS
-        , hintRuleRHS=extendInstances hintRuleRHS
-        , hintRuleSide=extendInstances <$> hintRuleSide } $ do
+readRule m@HintRule{ hintRuleLHS=(unextendInstances -> hintRuleLHS)
+                   , hintRuleRHS=(unextendInstances -> hintRuleRHS)
+                   , hintRuleSide=((unextendInstances <$>) -> hintRuleSide)
+                   } =
+   (:) m $ do
     (l, v1) <- dotVersion hintRuleLHS
     (r, v2) <- dotVersion hintRuleRHS
 
@@ -151,7 +149,7 @@ matchIdea sb declName HintRule{..} parent x = do
   let rhs' | Just fun <- extra = rebracket1 $ noLocA (HsApp noExtField fun rhs)
            | otherwise = rhs
       (e, (tpl, substNoParens)) = substitute u rhs'
-      noParens = [varToStr $ fromParen x | L _ (HsApp _ (varToStr -> "_noParen_") x) <- universe tpl]
+      noParens = [varToStr $ fromParen x | L _ (HsApp _ (varToStr -> "_noParen_") x) <- exprUniverse tpl]
 
   u <- pure (removeParens noParens u)
 
