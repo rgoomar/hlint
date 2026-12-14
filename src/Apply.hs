@@ -39,7 +39,9 @@ data PreparedApply = PreparedApply
     { paParseFlags :: !PreparedParseFlags
     , paSettings :: ![Setting]
     , paHintsSingle :: !Hint
-    , paClassifiers :: !CompiledClassifiers
+    -- Lazy: on single-file runs with no ideas, compiling thousands of Classify
+    -- rules is skipped entirely; on multi-file runs, built once on first idea.
+    , paClassifiers :: CompiledClassifiers
     }
 
 prepareApply :: ParseFlags -> [Setting] -> PreparedApply

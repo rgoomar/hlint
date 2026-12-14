@@ -20,7 +20,9 @@ module GHC.Util.Fixity
   , applyFixitiesModule
   , applyFixitiesModuleWith
   , applyFixitiesDecl
+  , applyFixitiesDeclWith
   , applyFixitiesExpr
+  , applyFixitiesExprWith
   , fixitiesFromModule
   ) where
 
@@ -79,11 +81,17 @@ applyFixitiesModuleWith !table (L loc modu) =
 applyFixitiesModule :: [(String, Fixity)] -> Located (HsModule GhcPs) -> Located (HsModule GhcPs)
 applyFixitiesModule fixities = applyFixitiesModuleWith (mkFixityTable fixities)
 
+applyFixitiesDeclWith :: FixityTable -> LHsDecl GhcPs -> LHsDecl GhcPs
+applyFixitiesDeclWith = fixDecl
+
 applyFixitiesDecl :: [(String, Fixity)] -> LHsDecl GhcPs -> LHsDecl GhcPs
-applyFixitiesDecl fixities = fixDecl (mkFixityTable fixities)
+applyFixitiesDecl fixities = let !table = mkFixityTable fixities in fixDecl table
+
+applyFixitiesExprWith :: FixityTable -> LHsExpr GhcPs -> LHsExpr GhcPs
+applyFixitiesExprWith = fixExpr
 
 applyFixitiesExpr :: [(String, Fixity)] -> LHsExpr GhcPs -> LHsExpr GhcPs
-applyFixitiesExpr fixities = fixExpr (mkFixityTable fixities)
+applyFixitiesExpr fixities = let !table = mkFixityTable fixities in fixExpr table
 
 -- | The fixity declarations at the top level of a module.
 fixitiesFromModule :: Located (HsModule GhcPs) -> [(String, Fixity)]

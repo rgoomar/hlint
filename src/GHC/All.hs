@@ -5,13 +5,14 @@
 
 module GHC.All(
     CppFlags(..), ParseFlags(..), defaultParseFlags,
-    PreparedParseFlags, prepareParseFlags,
+    PreparedParseFlags, prepareParseFlags, configPreparedParseFlags,
     parseFlagsAddFixities, parseFlagsSetLanguage,
     ParseError(..), ModuleEx(..),
     parseModuleEx, parseModuleExPrepared, createModuleEx, createModuleExWithFixities,
     createModuleExWithFixitiesAndExtensions, modComments,
     firstDeclComments,
     parseExpGhcWithMode, parseImportDeclGhcWithMode, parseDeclGhcWithMode,
+    parseExpPrepared, parseImportDeclPrepared, parseDeclPrepared,
     ) where
 
 import GHC.Driver.Ppr
@@ -47,6 +48,7 @@ import GHC.Data.FastString
 import GHC.Data.StringBuffer (StringBuffer, stringBufferFromByteString, stringToStringBuffer)
 import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Parser qualified
+import GHC.Parser.PostProcess (runPV, unECP)
 
 import GHC.Hs hiding (comments)
 import GHC.Types.SrcLoc
@@ -61,9 +63,8 @@ import GHC.Driver.Session hiding (extensions)
 import GHC.Data.Bag
 import GHC.Util.Uniplate
 
-import Language.Haskell.GhclibParserEx.GHC.Parser
-import GHC.Util.Fixity (FixityTable, applyFixitiesDecl, applyFixitiesExpr, applyFixitiesModule, applyFixitiesModuleWith, extendFixityTable, fixitiesFromModule, mkFixityTable)
-import Language.Haskell.GhclibParserEx.GHC.Driver.Session (extensionImplications, readExtension)
+import GHC.Util.Fixity (FixityTable, applyFixitiesDeclWith, applyFixitiesExprWith, applyFixitiesModule, applyFixitiesModuleWith, extendFixityTable, fixitiesFromModule, mkFixityTable)
+import Language.Haskell.GhclibParserEx.GHC.Driver.Session (readExtension)
 
 import GHC.Util
 
@@ -190,32 +191,43 @@ ghcExtensionsFromParseFlags ParseFlags{enabledExtensions=es, disabledExtensions=
 ghcFixitiesFromParseFlags :: ParseFlags -> [(String, GHC.Types.Fixity.Fixity)]
 ghcFixitiesFromParseFlags = map toFixity . fixities
 
--- These next two functions get called from 'Config/Yaml.hs' for user
+-- These next functions get called from 'Config/Yaml.hs' for user
 -- defined hint rules.
 
-parseModeToFlags :: ParseFlags -> DynFlags
-parseModeToFlags parseMode =
-  flip lang_set (baseLanguage parseMode) $ withExtensions enable disable
-  where
-    (enable, disable) = ghcExtensionsFromParseFlags parseMode
+-- | Pre-built parse environment for YAML hint configuration expressions,
+--   declarations, and imports (built once per process).
+{-# NOINLINE configPreparedParseFlags #-}
+configPreparedParseFlags :: PreparedParseFlags
+configPreparedParseFlags =
+  prepareParseFlags defaultParseFlags{enabledExtensions = configExtensions, disabledExtensions = []}
+
+configFakeLoc :: RealSrcLoc
+configFakeLoc = mkRealSrcLoc (fsLit "<interactive>") 1 1
+
+parseExpPrepared :: PreparedParseFlags -> String -> ParseResult (LHsExpr GhcPs)
+parseExpPrepared PreparedParseFlags{ppfExactParserOpts = popts, ppfFixityTable = table} s =
+  case unP (GHC.Parser.parseExpression >>= runPV . unECP) (initParserState popts (stringToStringBuffer s) configFakeLoc) of
+    POk pst a -> POk pst $ applyFixitiesExprWith table a
+    f@PFailed{} -> f
+
+parseImportDeclPrepared :: PreparedParseFlags -> String -> ParseResult (LImportDecl GhcPs)
+parseImportDeclPrepared PreparedParseFlags{ppfExactParserOpts = popts} s =
+  unP GHC.Parser.parseImport (initParserState popts (stringToStringBuffer s) configFakeLoc)
+
+parseDeclPrepared :: PreparedParseFlags -> String -> ParseResult (LHsDecl GhcPs)
+parseDeclPrepared PreparedParseFlags{ppfExactParserOpts = popts, ppfFixityTable = table} s =
+  case unP GHC.Parser.parseDeclaration (initParserState popts (stringToStringBuffer s) configFakeLoc) of
+    POk pst a -> POk pst $ applyFixitiesDeclWith table a
+    f@PFailed{} -> f
 
 parseExpGhcWithMode :: ParseFlags -> String -> ParseResult (LHsExpr GhcPs)
-parseExpGhcWithMode parseMode s =
-  let fixities = ghcFixitiesFromParseFlags parseMode
-  in case parseExpression s $ parseModeToFlags parseMode of
-    POk pst a -> POk pst $ applyFixitiesExpr fixities a
-    f@PFailed{} -> f
+parseExpGhcWithMode parseMode = parseExpPrepared (prepareParseFlags parseMode)
 
 parseImportDeclGhcWithMode :: ParseFlags -> String -> ParseResult (LImportDecl GhcPs)
-parseImportDeclGhcWithMode parseMode s =
-  parseImport s $ parseModeToFlags parseMode
+parseImportDeclGhcWithMode parseMode = parseImportDeclPrepared (prepareParseFlags parseMode)
 
 parseDeclGhcWithMode :: ParseFlags -> String -> ParseResult (LHsDecl GhcPs)
-parseDeclGhcWithMode parseMode s =
-  let fixities = ghcFixitiesFromParseFlags parseMode
-  in case parseDeclaration s $ parseModeToFlags parseMode of
-    POk pst a -> POk pst $ applyFixitiesDecl fixities a
-    f@PFailed{} -> f
+parseDeclGhcWithMode parseMode = parseDeclPrepared (prepareParseFlags parseMode)
 
 -- | Create a 'ModuleEx' from a GHC module. It is assumed the incoming
 -- parsed module has not been adjusted to account for operator
@@ -234,14 +246,10 @@ createModuleExWithFixitiesAndExtensions extensions fixities ast =
   mkModuleEx True True (applyFixitiesModule (fixitiesFromModule ast ++ fixities) ast) extensions
 
 impliedEnables :: Extension -> [Extension]
-impliedEnables ext = case Data.List.lookup ext extensionImplications of
-  Just exts -> ext : fst exts
-  Nothing -> [ext]
+impliedEnables ext = ext : fst (extensionImplies ext)
 
 impliedDisables :: Extension -> [Extension]
-impliedDisables ext = case Data.List.lookup ext extensionImplications  of
-  Just exts -> ext : snd exts
-  Nothing -> [ext]
+impliedDisables ext = ext : snd (extensionImplies ext)
 
 parseFileSB :: FilePath -> DynFlags -> StringBuffer -> ParseResult (Located (HsModule GhcPs))
 parseFileSB filename flags sb =
@@ -275,8 +283,9 @@ hasDecBracketStr [] = False
 --   for every file.
 data PreparedParseFlags = PreparedParseFlags
   { ppfFlags :: !ParseFlags
-  , ppfFlagsWithExts :: !DynFlags
-  , ppfFixityTable :: !FixityTable
+  , ppfFlagsWithExts :: DynFlags
+  , ppfExactParserOpts :: ParserOpts
+  , ppfFixityTable :: FixityTable
   , ppfCppCheck :: !(BS.ByteString -> Bool)
   }
 
@@ -284,6 +293,7 @@ prepareParseFlags :: ParseFlags -> PreparedParseFlags
 prepareParseFlags flags = PreparedParseFlags
   { ppfFlags = flags
   , ppfFlagsWithExts = withExtensions impliedEnabled impliedDisabled
+  , ppfExactParserOpts = initParserOpts (lang_set (withExtensions enable disable) (baseLanguage flags))
   , ppfFixityTable = mkFixityTable (ghcFixitiesFromParseFlags flags)
   , ppfCppCheck = mkNeedsCppBS (cppFlags flags)
   }
