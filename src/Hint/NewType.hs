@@ -47,8 +47,7 @@ data Foo = Foo !Int -- @NoNote
 -}
 module Hint.NewType (newtypeHint) where
 
-import Hint.Type (Idea, DeclHint, ModuleEx, Note(DecreasesLaziness), ideaNote, ignoreNoSuggestion, suggestN, modComments, firstDeclComments)
-import GHC.Util (languagePragmas, pragmas)
+import Hint.Type (Idea, DeclHint, ModuleEx, Note(DecreasesLaziness), ideaNote, ignoreNoSuggestion, suggestN, modLangExts)
 
 import Data.List (isSuffixOf)
 import Data.List.Extra (unsnoc)
@@ -66,11 +65,7 @@ newtypeHint _ modu = \x -> newtypeHintDecl strictFields x ++ newTypeDerivingStra
 --   @Strict@, so that fields are strict unless marked @~@ (#285).
 strictDataOn :: ModuleEx -> Bool
 strictDataOn modu = maybe False ((/= "NoStrictData") . snd) $ unsnoc
-    [x | x <- exts, x `elem` ["StrictData", "NoStrictData", "Strict"]]
-    where
-        -- Comments appearing without a line-break before the first
-        -- declaration are associated with the declaration, so look there too.
-        exts = concatMap snd $ languagePragmas $ pragmas (modComments modu) ++ pragmas (firstDeclComments modu)
+    [x | x <- modLangExts modu, x `elem` ["StrictData", "NoStrictData", "Strict"]]
 
 newtypeHintDecl :: Bool -> LHsDecl GhcPs -> [Idea]
 newtypeHintDecl strictFields old

@@ -18,7 +18,7 @@ import GHC.Driver.Ppr
 import Control.Monad.Trans.Except
 import Control.Monad.IO.Class
 import Control.Exception (ErrorCall (..), evaluate, try)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Text.Read (readMaybe)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
@@ -28,6 +28,7 @@ import Data.Text.Encoding qualified as T
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Bits ((.|.), (.&.))
 import Data.Char
+import Data.HashSet qualified as Set
 import Data.List
 import Data.List.NonEmpty qualified as NE
 import Data.List.Extra
@@ -62,7 +63,7 @@ import GHC.Util.Uniplate
 
 import Language.Haskell.GhclibParserEx.GHC.Parser
 import GHC.Util.Fixity (FixityTable, applyFixitiesDecl, applyFixitiesExpr, applyFixitiesModule, applyFixitiesModuleWith, extendFixityTable, fixitiesFromModule, mkFixityTable)
-import Language.Haskell.GhclibParserEx.GHC.Driver.Session
+import Language.Haskell.GhclibParserEx.GHC.Driver.Session (extensionImplications, readExtension)
 
 import GHC.Util
 
@@ -123,11 +124,39 @@ data ModuleEx = ModuleEx {
     -- | Conservative flag indicating whether the module's source may contain
     --   a Template Haskell declaration quote (@[d| ... |]@). When 'False',
     --   no nested 'HsDecl' or 'AnnDecl' can exist inside expressions.
-    hasDecBracket :: !Bool
+    hasDecBracket :: !Bool,
+    -- | Cached header + first-decl @LANGUAGE@ pragmas, computed lazily once.
+    modLangPragmas :: [(LEpaComment, [String])],
+    -- | Cached header + first-decl @OPTIONS_GHC@ / @OPTIONS@ pragmas.
+    modOptFlags :: [(LEpaComment, [String])],
+    -- | Cached flat list of extension names from 'modLangPragmas'.
+    modLangExts :: [String],
+    -- | Cached set of extension names from 'modLangPragmas'.
+    modLangExtSet :: Set.HashSet String,
+    -- | Cached parsed 'Extension' values from 'modLangPragmas'.
+    modParsedExts :: [Extension]
 }
 
 mkModuleEx :: Bool -> Bool -> Located (HsModule GhcPs) -> [Extension] -> ModuleEx
-mkModuleEx interesting decBr ast exts = ModuleEx ast exts (universeBi ast) interesting decBr
+mkModuleEx interesting decBr ast exts = ModuleEx
+    { ghcModule = ast
+    , configuredExtensions = exts
+    , ghcComments = universeBi ast
+    , hasInterestingComments = interesting
+    , hasDecBracket = decBr
+    , modLangPragmas = lp
+    , modOptFlags = flags allPs
+    , modLangExts = flatExts
+    , modLangExtSet = Set.fromList flatExts
+    , modParsedExts = mapMaybe readExtension flatExts
+    }
+  where
+    allPs = pragmas (comments (hsmodAnn (hsmodExt (unLoc ast)))) ++ pragmas firstDeclAnns
+    firstDeclAnns = case hsmodDecls (unLoc ast) of
+        [] -> EpaCommentsBalanced [] []
+        L ann _ : _ -> comments ann
+    lp = languagePragmas allPs
+    flatExts = concatMap snd lp
 
 -- | Extract just the list of a modules' leading comments (pragmas).
 modComments :: ModuleEx -> EpAnnComments
