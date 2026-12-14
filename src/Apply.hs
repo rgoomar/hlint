@@ -8,7 +8,7 @@ import GHC.All
 import Hint.All
 import Hint.Semantics
 import GHC.Util
-import GHC.Util.Uniplate
+import GHC.Util.Traverse
 import Idea
 import Data.Tuple.Extra
 import Data.Either
@@ -61,15 +61,23 @@ applyHints cs = applyHintsReal $ map SettingClassify cs
 
 applyHintsReal :: [Setting] -> Hint -> [ModuleEx] -> [Idea]
 applyHintsReal settings hints_ ms = concat $
-    [ map (classify classifiers . removeRequiresExtensionNotes m) $ filter (sound m) $
-        order [] (hintModule hints settings nm m) `merge`
-        concat [order (maybeToList $ declName d) $ decHints d | d <- hsmodDecls $ unLoc $ ghcModule m]
+    [ map (classify classifiers . removeNotes) $ filterSound $
+        merge (order [] (hintModule hints settings nm m))
+              (concat [order (maybeToList $ declName d) $ decHints d | d <- hsmodDecls $ unLoc $ ghcModule m])
     | (nm,m) <- mns
-    , let classifiers = cls ++ mapMaybe readPragma (universeBi (ghcModule m)) ++ concatMap readComment (ghcComments m)
+    , let mname = modName (ghcModule m)
+    , let classifiers = cls ++ mapMaybe readPragma (moduleAnnDecls (ghcModule m)) ++ concatMap readComment (ghcComments m)
     , seq (length classifiers) True -- to force any errors from readPragma or readComment
     , let decHints = hintDecl hints settings nm m -- partially apply
-    , let order n = map (\i -> i{ideaModule = f $ modName (ghcModule m) : ideaModule i, ideaDecl = f $ n ++ ideaDecl i}) . sortOn (SrcSpanD . ideaSpan)
-    , let merge = mergeBy (comparing (SrcSpanD . ideaSpan))] ++
+    , let filterSound = soundFilter m
+    , let removeNotes = removeRequiresExtensionNotes m
+    , let setMeta n i = i{ideaModule = f $ mname : ideaModule i, ideaDecl = f $ n ++ ideaDecl i}
+    , let order _ [] = []
+          order n [i] = [setMeta n i]
+          order n xs = map (setMeta n) $ sortOn (SrcSpanD . ideaSpan) xs
+    , let merge [] ys = ys
+          merge xs [] = xs
+          merge xs ys = mergeBy (comparing (SrcSpanD . ideaSpan)) xs ys] ++
     [map (classify cls) (hintModules hints settings mns)]
     where
         f = nubOrd . filter (/= "")
@@ -79,15 +87,21 @@ applyHintsReal settings hints_ ms = concat $
         noModules h = h{hintModules = \_ _ -> []} `mappend` mempty{hintModule = \s a b -> hintModules h s [(a,b)]}
 
 -- | Drop the ideas that the module's extensions make wrong (see "Hint.Semantics").
-sound :: ModuleEx -> Idea -> Bool
-sound m = \i -> ideaHint i `notElem` unsound
+soundFilter :: ModuleEx -> [Idea] -> [Idea]
+soundFilter m
+    | null unsound = id
+    | otherwise = filter (\i -> ideaHint i `notElem` unsound)
     where
         unsound = [h | strictOn m, h <- unsoundUnderStrict] ++
                   [h | rebindableSyntaxOn m, h <- unsoundUnderRebindableSyntax]
 
 -- If the hint has said you RequiresExtension Foo, but Foo is enabled, drop the note
 removeRequiresExtensionNotes :: ModuleEx -> Idea -> Idea
-removeRequiresExtensionNotes m = \x -> x{ideaNote = filter keep $ ideaNote x}
+removeRequiresExtensionNotes m
+    | Set.null exts = id
+    | otherwise = \x -> case ideaNote x of
+        [] -> x
+        ns -> x{ideaNote = filter keep ns}
     where
         exts = Set.fromList $ concatMap snd $ languagePragmas $ pragmas (comments (hsmodAnn (hsmodExt . unLoc . ghcModule $ m)))
         keep (RequiresExtension x) = not $ x `Set.member` exts
@@ -125,8 +139,9 @@ parseModuleApply flags s file src = do
 -- | Find which hints a list of settings implies.
 allHints :: [Setting] -> Hint
 allHints xs = mconcat $ hintRules [x | SettingMatchExp x <- xs] : map f builtin
-    where builtin = nubOrd $ concat [if x == "All" then map fst builtinHints else [x] | Builtin x <- xs]
-          f x = fromMaybe (error $ "Unknown builtin hints: HLint.Builtin." ++ x) $ lookup x builtinHints
+    where builtins = builtinHintsWith xs
+          builtin = nubOrd $ concat [if x == "All" then map fst builtins else [x] | Builtin x <- xs]
+          f x = fromMaybe (error $ "Unknown builtin hints: HLint.Builtin." ++ x) $ lookup x builtins
 
 
 -- | Given some settings, make sure the severity field of the Idea is correct.
@@ -135,7 +150,13 @@ classify xs i = let s = foldl' (f i) (ideaSeverity i) xs in s `seq` i{ideaSeveri
     where
         -- figure out if we need to change the severity
         f :: Idea -> Severity -> Classify -> Severity
-        f i r c | classifyHint c ~~= ideaHint i && classifyModule c ~= ideaModule i && classifyDecl c ~= ideaDecl i = classifySeverity c
+        f i r c | hintMatches (classifyHint c) (ideaHint i) && classifyModule c ~= ideaModule i && classifyDecl c ~= ideaDecl i = classifySeverity c
                 | otherwise = r
         x ~= y = x == "" || any (wildcardMatch x) y
-        x  ~~= y = x == "" || x == y || ((x ++ ":") `isPrefixOf` y)
+        hintMatches "" _ = True
+        hintMatches p s = go p s
+          where
+            go [] [] = True
+            go [] (':':_) = True
+            go (a:as) (b:bs) = a == b && go as bs
+            go _ _ = False
