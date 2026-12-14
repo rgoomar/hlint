@@ -13,8 +13,12 @@
 -- using an 'IntMap' keyed by 'FastString' unique instead of a linear list
 -- lookup and avoiding generic 'Data.Data' traversal overhead.
 module GHC.Util.Fixity
-  ( applyFixities
+  ( FixityTable
+  , mkFixityTable
+  , extendFixityTable
+  , applyFixities
   , applyFixitiesModule
+  , applyFixitiesModuleWith
   , applyFixitiesDecl
   , applyFixitiesExpr
   , fixitiesFromModule
@@ -45,6 +49,16 @@ mkFixityTable [] = FixityTable baseFixityMap
 mkFixityTable fixities =
   FixityTable $ IntMap.fromListWith (\_ old -> old) [(uniqueOfFS (fsLit k), v) | (k, v) <- fixities]
 
+-- | Prepend module-local fixities onto an existing 'FixityTable'. When there
+--   are no local fixities (the common case), returns the base table in O(1).
+extendFixityTable :: [(String, Fixity)] -> FixityTable -> FixityTable
+extendFixityTable [] base = base
+extendFixityTable extras (FixityTable base) =
+  FixityTable $
+    IntMap.union
+      (IntMap.fromListWith (\_ old -> old) [(uniqueOfFS (fsLit k), v) | (k, v) <- extras])
+      base
+
 lookupFixity :: FixityTable -> RdrName -> Fixity
 lookupFixity (FixityTable table) name =
   IntMap.findWithDefault defaultFixity (uniqueOfFS (occNameFS (rdrNameOcc name))) table
@@ -56,12 +70,14 @@ applyFixities fixities = transformBi (patFix table) . transformBi (expFix table)
   where
     !table = mkFixityTable fixities
 
+-- | Single-pass direct fixity resolution over a parsed module using a pre-built 'FixityTable'.
+applyFixitiesModuleWith :: FixityTable -> Located (HsModule GhcPs) -> Located (HsModule GhcPs)
+applyFixitiesModuleWith !table (L loc modu) =
+  L loc modu{hsmodDecls = map (fixDecl table) (hsmodDecls modu)}
+
 -- | Single-pass direct fixity resolution over a parsed module.
 applyFixitiesModule :: [(String, Fixity)] -> Located (HsModule GhcPs) -> Located (HsModule GhcPs)
-applyFixitiesModule fixities (L loc modu) =
-  L loc modu{hsmodDecls = map (fixDecl table) (hsmodDecls modu)}
-  where
-    !table = mkFixityTable fixities
+applyFixitiesModule fixities = applyFixitiesModuleWith (mkFixityTable fixities)
 
 applyFixitiesDecl :: [(String, Fixity)] -> LHsDecl GhcPs -> LHsDecl GhcPs
 applyFixitiesDecl fixities = fixDecl (mkFixityTable fixities)

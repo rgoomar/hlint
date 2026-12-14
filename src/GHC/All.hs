@@ -5,9 +5,10 @@
 
 module GHC.All(
     CppFlags(..), ParseFlags(..), defaultParseFlags,
+    PreparedParseFlags, prepareParseFlags,
     parseFlagsAddFixities, parseFlagsSetLanguage,
     ParseError(..), ModuleEx(..),
-    parseModuleEx, createModuleEx, createModuleExWithFixities,
+    parseModuleEx, parseModuleExPrepared, createModuleEx, createModuleExWithFixities,
     createModuleExWithFixitiesAndExtensions, modComments,
     firstDeclComments,
     parseExpGhcWithMode, parseImportDeclGhcWithMode, parseDeclGhcWithMode,
@@ -60,7 +61,7 @@ import GHC.Data.Bag
 import GHC.Util.Uniplate
 
 import Language.Haskell.GhclibParserEx.GHC.Parser
-import GHC.Util.Fixity (applyFixitiesDecl, applyFixitiesExpr, applyFixitiesModule, fixitiesFromModule)
+import GHC.Util.Fixity (FixityTable, applyFixitiesDecl, applyFixitiesExpr, applyFixitiesModule, applyFixitiesModuleWith, extendFixityTable, fixitiesFromModule, mkFixityTable)
 import Language.Haskell.GhclibParserEx.GHC.Driver.Session
 
 import GHC.Util
@@ -240,6 +241,109 @@ hasDecBracketStr ('[':'d':'|':_) = True
 hasDecBracketStr (_:xs) = hasDecBracketStr xs
 hasDecBracketStr [] = False
 
+-- | Pre-computed parse flags shared across all files in a run, avoiding
+--   re-expanding extension implications and rebuilding the base 'FixityTable'
+--   for every file.
+data PreparedParseFlags = PreparedParseFlags
+  { ppfFlags :: !ParseFlags
+  , ppfFlagsWithExts :: !DynFlags
+  , ppfFixityTable :: !FixityTable
+  , ppfCppCheck :: !(BS.ByteString -> Bool)
+  }
+
+prepareParseFlags :: ParseFlags -> PreparedParseFlags
+prepareParseFlags flags = PreparedParseFlags
+  { ppfFlags = flags
+  , ppfFlagsWithExts = withExtensions impliedEnabled impliedDisabled
+  , ppfFixityTable = mkFixityTable (ghcFixitiesFromParseFlags flags)
+  , ppfCppCheck = mkNeedsCppBS (cppFlags flags)
+  }
+  where
+    (enable, disable) = ghcExtensionsFromParseFlags flags
+    impliedEnabled = concatMap impliedEnables enable
+    impliedDisabled = concatMap impliedDisables disable
+
+-- | Conservative, sound byte check for whether preprocessing can possibly
+--   change the input bytes. When 'False', 'runCpp' is guaranteed to return
+--   the input unchanged (after stripping cpphs's leading @{-# LINE 1 ... #-}@),
+--   so we can parse directly from the UTF-8 'ByteString' without unpacking to
+--   'String', running @cpphs@, or re-reading pragmas.
+mkNeedsCppBS :: CppFlags -> BS.ByteString -> Bool
+mkNeedsCppBS CppSimple = hasHashLine
+mkNeedsCppBS (Cpphs o)
+  | not (null (preInclude o)) = const True
+  | otherwise = \bs ->
+      hasHashLine bs
+        || (checkC89 && hasTwoBytes 47 42 bs)    -- "/*"
+        || (checkEol && hasTwoBytes 47 47 bs)    -- "//"
+        || (checkAnsi && (hasBackslashNL bs || hasTwoBytes 35 35 bs)) -- "\\\n" / "##"
+        || (checkMacros && (hasDunderMacro bs || any (`BS.isInfixOf` bs) otherMacros))
+  where
+    !bo = boolopts o
+    !checkC89 = stripC89 bo
+    !checkEol = stripEol bo
+    !checkAnsi = ansi bo
+    !checkMacros = macros bo
+    allMacros =
+      map (BS8.pack . fst) (defines o)
+        ++ [BS8.pack "__FILE__", BS8.pack "__LINE__", BS8.pack "__DATE__", BS8.pack "__TIME__"]
+    (dunderMacros, otherMacros) = partition (BS.isPrefixOf dunderBS) allMacros
+    dunderBS = BS8.pack "__"
+
+    hasDunderMacro bs = scan 0
+      where
+        !len = BS.length bs
+        scan !pos
+          | pos + 2 >= len = False
+          | otherwise = case BS.elemIndex 95 (BSU.unsafeDrop pos bs) of -- '_'
+              Nothing -> False
+              Just rel ->
+                let !i = pos + rel
+                 in if i + 1 < len && BSU.unsafeIndex bs (i + 1) == 95
+                      then any (\m -> BS.isPrefixOf m (BSU.unsafeDrop i bs)) dunderMacros || scan (i + 2)
+                      else scan (i + 1)
+
+-- | Whether any line starts with optional horizontal/vertical whitespace followed by @#@.
+hasHashLine :: BS.ByteString -> Bool
+hasHashLine bs = checkLineStart 0
+  where
+    !len = BS.length bs
+    checkLineStart !i
+      | i >= len = False
+      | otherwise =
+          let !b = BSU.unsafeIndex bs i
+           in (b == 35) -- '#'
+                || if b == 32 || b == 9 || b == 13 || b == 12 || b == 11
+                     then checkLineStart (i + 1)
+                     else nextLine i
+    nextLine !i = case BS.elemIndex 10 (BSU.unsafeDrop i bs) of -- '\n'
+      Nothing -> False
+      Just rel -> checkLineStart (i + rel + 1)
+
+hasTwoBytes :: Word8 -> Word8 -> BS.ByteString -> Bool
+hasTwoBytes !b0 !b1 bs = scan 0
+  where
+    !len = BS.length bs
+    scan !pos
+      | pos + 1 >= len = False
+      | otherwise = case BS.elemIndex b0 (BSU.unsafeDrop pos bs) of
+          Nothing -> False
+          Just rel ->
+            let !i = pos + rel
+             in (i + 1 < len && BSU.unsafeIndex bs (i + 1) == b1) || scan (i + 1)
+
+hasBackslashNL :: BS.ByteString -> Bool
+hasBackslashNL bs = scan 0
+  where
+    !len = BS.length bs
+    scan !pos
+      | pos + 1 >= len = False
+      | otherwise = case BS.elemIndex 92 (BSU.unsafeDrop pos bs) of -- '\\'
+          Nothing -> False
+          Just rel ->
+            let !i = pos + rel
+             in (i + 1 < len && let !c = BSU.unsafeIndex bs (i + 1) in c == 10 || c == 13) || scan (i + 1)
+
 -- | Parse a Haskell module. Applies the C pre processor, and uses
 -- best-guess fixity resolution if there are ambiguities.  The
 -- filename @-@ is treated as @stdin@. Requires some flags (often
@@ -250,13 +354,12 @@ hasDecBracketStr [] = False
 -- with GHC, but then fail with an error in the renamer. These
 -- programs will return a successful parse.
 parseModuleEx :: ParseFlags -> FilePath -> Maybe String -> IO (Either ParseError ModuleEx)
-parseModuleEx flags file mstr = timedIO "Parse" file $ runExceptT $ do
-  let (enable, disable) = ghcExtensionsFromParseFlags flags
-      -- Enable/disable extensions and the extensions they imply.
-      impliedEnabled = concatMap impliedEnables enable
-      impliedDisabled = concatMap impliedDisables disable
-      flagsWithExts = withExtensions impliedEnabled impliedDisabled
-      isLhs = takeExtension file == ".lhs"
+parseModuleEx flags = parseModuleExPrepared (prepareParseFlags flags)
+
+-- | Like 'parseModuleEx', reusing pre-computed 'DynFlags' and 'FixityTable'.
+parseModuleExPrepared :: PreparedParseFlags -> FilePath -> Maybe String -> IO (Either ParseError ModuleEx)
+parseModuleExPrepared PreparedParseFlags{ppfFlags = flags, ppfFlagsWithExts = flagsWithExts, ppfFixityTable = baseFixTable, ppfCppCheck = needsCpp} file mstr = timedIO "Parse" file $ runExceptT $ do
+  let isLhs = takeExtension file == ".lhs"
   case mstr of
     Nothing | nativeNewline /= CRLF -> do
       rawBytes <- liftIO (if file == "-" then BS.getContents else BS.readFile file)
@@ -267,13 +370,14 @@ parseModuleEx flags file mstr = timedIO "Parse" file $ runExceptT $ do
       -- Read pragmas directly from the UTF-8 ByteString without unpacking to String.
       dynFlags <- withExceptT (parsePragmasErr lazyStr) $ ExceptT (readPragmasSB flagsWithExts file sb0)
       dynFlags <- pure $ lang_set dynFlags $ baseLanguage flags
-      if not (xopt Cpp dynFlags) && not isLhs
+      let !runCppHere = xopt Cpp dynFlags && needsCpp bytes
+      if not runCppHere && not isLhs
         then finishParse flags file dynFlags sb0 lazyStr (hasCandidateBlockComment bytes) (hasDecBracketBS bytes)
         else do
-          str <- if not (xopt Cpp dynFlags) then pure lazyStr else preprocess flags file lazyStr
+          str <- if not runCppHere then pure lazyStr else preprocess flags file lazyStr
           let !sb1 = stringToStringBuffer (if isLhs then unlit file str else str)
           dynFlags' <-
-            if not (xopt Cpp dynFlags)
+            if not runCppHere
               then pure dynFlags
               else do
                 df <- withExceptT (parsePragmasErr str) $ ExceptT (readPragmasSB flagsWithExts file (if isLhs then stringToStringBuffer str else sb1))
@@ -304,8 +408,8 @@ parseModuleEx flags file mstr = timedIO "Parse" file $ runExceptT $ do
           if not $ null errs then
             ExceptT $ parseFailureErr errStr $ NE.fromList errs
           else do
-            let fixes = fixitiesFromModule a ++ ghcFixitiesFromParseFlags fls
-            pure $ mkModuleEx interesting decBr (applyFixitiesModule fixes a) (enabledExtensions fls)
+            let !table = extendFixityTable (fixitiesFromModule a) baseFixTable
+            pure $ mkModuleEx interesting decBr (applyFixitiesModuleWith table a) (enabledExtensions fls)
         PFailed s ->
           ExceptT $ parseFailureErr errStr $ NE.fromList . bagToList . getMessages $ GhcPsMessage <$> snd (getPsMessages s)
 
