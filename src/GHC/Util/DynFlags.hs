@@ -1,7 +1,7 @@
-module GHC.Util.DynFlags (initGlobalDynFlags, baseDynFlags, withExtensions, readPragmas) where
+module GHC.Util.DynFlags (initGlobalDynFlags, baseDynFlags, withExtensions, readPragmas, readPragmasSB) where
 
 import Data.IORef
-import GHC.Data.StringBuffer (stringToStringBuffer)
+import GHC.Data.StringBuffer (StringBuffer, stringToStringBuffer)
 import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Driver.Session
 import GHC.LanguageExtensions.Type (Extension)
@@ -48,8 +48,13 @@ extensionsCache = unsafePerformIO $ newIORef []
 -- read with 'baseDynFlags'. This is @parsePragmasIntoDynFlags@ from
 -- ghc-lib-parser-ex, with the extensions already set.
 readPragmas :: DynFlags -> FilePath -> String -> IO (Either String DynFlags)
-readPragmas flags file src = handleGhcException report $ handleSourceError report $ do
-    let (_, opts) = getOptions (initParserOpts baseDynFlags) (stringToStringBuffer src) file
+readPragmas flags file src = readPragmasSB flags file (stringToStringBuffer src)
+
+-- | Like 'readPragmas', reading directly from a 'StringBuffer' without
+--   decoding to 'String' and re-encoding back to UTF-8.
+readPragmasSB :: DynFlags -> FilePath -> StringBuffer -> IO (Either String DynFlags)
+readPragmasSB flags file sb = handleGhcException report $ handleSourceError report $ do
+    let (_, opts) = getOptions (initParserOpts baseDynFlags) sb file
     (withPragmas, _, _) <- parseDynamicFilePragma flags opts
     pure $ Right $ withPragmas `gopt_set` Opt_KeepRawTokenStream
     where
