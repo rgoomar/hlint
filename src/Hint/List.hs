@@ -45,7 +45,7 @@ issue114 = True:[]
 </TEST>
 -}
 
-module Hint.List(listHint) where
+module Hint.List(listHint, listCompOne, listDeclNonExpr, useCons, useList, isAppend, mkListIdea) where
 
 import Control.Applicative
 import GHC.Util.Uniplate
@@ -86,12 +86,16 @@ listDecl :: Bool -> LHsDecl GhcPs -> [Idea]
 listDecl overloadedListsOn x =
   revFast $
     let !acc1 = foldl' (listExpAndComp overloadedListsOn True False) [] (declTopExprs x)
-        !acc2 = foldl' (flip (:)) acc1 (stringType x)
-     in foldl' listPatL acc2 (declTopPats x)
+     in listDeclNonExpr x acc1
   where
     revFast [] = []
     revFast [a] = [a]
     revFast xs = reverse xs
+
+listDeclNonExpr :: LHsDecl GhcPs -> [Idea] -> [Idea]
+listDeclNonExpr x !acc0 =
+  let !acc1 = foldl' (flip (:)) acc0 (stringType x)
+   in foldl' listPatL acc1 (declTopPats x)
 
 plusPlusFS, colonFS, emptyListFS, mapFS, charFS :: FastString
 plusPlusFS = fsLit "++"
@@ -214,18 +218,20 @@ listExpAndComp overloadedListsOn checkList b !acc orig =
           _ ->
             case useCons b orig of
               Just (x2, subts, temp) ->
-                let !acc2 = mkIdea orig "Use :" x2 subts temp : acc1
+                let !acc2 = mkListIdea orig "Use :" x2 subts temp : acc1
                  in foldlExprChildren (listExpAndComp overloadedListsOn False False) acc2 orig
               Nothing
                 | not overloadedListsOn
                 , Just (x2, subts, temp) <- useList orig ->
-                    let !acc2 = mkIdea orig "Use list literal" x2 subts temp : acc1
+                    let !acc2 = mkListIdea orig "Use list literal" x2 subts temp : acc1
                      in foldlExprChildren (listExpAndComp overloadedListsOn False False) acc2 orig
                 | otherwise ->
                     let !b' = isAppend orig
                      in foldlExprChildren (listExpAndComp overloadedListsOn True b') acc1 orig
-  where
-    mkIdea x name x2 subts temp = suggest name (reLoc x) (reLoc x2) [Replace Expr (toSSA x) subts temp]
+
+mkListIdea :: LHsExpr GhcPs -> String -> LHsExpr GhcPs -> [(String, R.SrcSpan)] -> String -> Idea
+mkListIdea x name x2 subts temp = suggest name (reLoc x) (reLoc x2) [Replace Expr (toSSA x) subts temp]
+{-# INLINE mkListIdea #-}
 
 listPatL :: [Idea] -> LPat GhcPs -> [Idea]
 listPatL !acc x =
