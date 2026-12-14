@@ -204,18 +204,18 @@ getIdeas :: Cmd -> [Setting] -> (Idea -> Bool) -> IO [Idea]
 getIdeas cmd@CmdMain{..} settings keep = do
     settings <- pure $ settings ++ map (Builtin . fst) builtinHints
     let flags = cmdParseFlags cmd
-        -- Built once and shared by every file, so the match rules are compiled once per run.
-        hints = allHints settings
     if cmdCross
         then filter keep <$> applyHintFiles flags settings cmdFiles
         else do
-            let j = workerCount cmd
+            -- Built once and shared by every file: match rules, parse flags, fixity table, and classifiers.
+            let prepared = prepareApply flags settings
+                j = workerCount cmd
             if j <= 1
-                then concat <$> parallel 1 [finish =<< applyHintFileWith flags settings hints x Nothing | x <- cmdFiles]
+                then concat <$> parallel 1 [finish =<< applyHintFilePrepared prepared x Nothing | x <- cmdFiles]
                 else do
                     sized <- mapM (\x -> do
                         sz <- if x == "-" then pure 0 else fromRight 0 <$> try_ (getFileSize x)
-                        pure (sz, finish =<< applyHintFileWith flags settings hints x Nothing)) cmdFiles
+                        pure (sz, finish =<< applyHintFilePrepared prepared x Nothing)) cmdFiles
                     concat <$> parallelPrioritised j sized
     where
         finish :: [Idea] -> IO [Idea]
