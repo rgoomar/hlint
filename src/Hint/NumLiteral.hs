@@ -29,6 +29,7 @@ f = -0x12abc.523defp+172345 -- @Suggestion -0x1_2abc.523d_efp+172_345 @NoRefacto
 
 -}
 
+{-# LANGUAGE BangPatterns #-}
 module Hint.NumLiteral (numLiteralHint) where
 
 import GHC.All (configuredExtensions)
@@ -42,7 +43,7 @@ import Data.Char (isDigit, isOctDigit, isHexDigit)
 import Data.Foldable (toList)
 import Data.List (intercalate)
 import Data.Set (union)
-import GHC.Util.Uniplate (universeBi)
+import GHC.Util.Traverse (foldlDeclExprs)
 import Refact.Types
 
 import Hint.Type (DeclHint, toSSA, modComments, firstDeclComments)
@@ -54,7 +55,10 @@ numLiteralHint _ modu =
   -- This seems pathological, though, because who would enable it for their
   -- project but disable it in specific files?
   if NumericUnderscores `elem` activeExtensions then
-     concatMap suggestUnderscore . universeBi
+     \d -> case foldlDeclExprs suggestUnderscore [] d of
+             [] -> []
+             [a] -> [a]
+             xs -> reverse xs
   else
      const []
   where
@@ -65,30 +69,26 @@ numLiteralHint _ modu =
     moduleExtensions = extensions (modComments modu) `union` extensions (firstDeclComments modu)
     activeExtensions = configuredExtensions modu <> toList moduleExtensions
 
-suggestUnderscore :: LHsExpr GhcPs -> [Idea]
-suggestUnderscore x@(L _ (HsOverLit _ ol@(OverLit _ (HsIntegral intLit@(IL (SourceText srcTxt) _ _))))) =
-  [ (suggest "Use underscore" (reLoc x) (reLoc y) [r])
-      { ideaNote = [ RequiresExtension "NumericUnderscores" ]
-      }
+suggestUnderscore :: [Idea] -> LHsExpr GhcPs -> [Idea]
+suggestUnderscore !acc x@(L _ (HsOverLit _ ol@(OverLit _ (HsIntegral intLit@(IL (SourceText srcTxt) _ _)))))
   | '_' `notElem` unpackFS srcTxt, unpackFS srcTxt /= underscoredSrcTxt
-  ]
+  = (suggest "Use underscore" (reLoc x) (reLoc y) [r])
+      { ideaNote = [ RequiresExtension "NumericUnderscores" ] } : acc
   where
     underscoredSrcTxt = addUnderscore (unpackFS srcTxt)
     y :: LocatedAn NoEpAnns (HsExpr GhcPs)
     y = noLocA $ HsOverLit noExtField $ ol{ol_val = HsIntegral intLit{il_text = SourceText (fsLit underscoredSrcTxt)}}
     r = Replace Expr (toSSA x) [("a", toSSA y)] "a"
-suggestUnderscore x@(L _ (HsOverLit _ ol@(OverLit _ (HsFractional fracLit@(FL (SourceText srcTxt) _ _ _ _))))) =
-  [ (suggest "Use underscore" (reLoc x) (reLoc y) [r])
-      { ideaNote = [ RequiresExtension "NumericUnderscores" ]
-      }
+suggestUnderscore !acc x@(L _ (HsOverLit _ ol@(OverLit _ (HsFractional fracLit@(FL (SourceText srcTxt) _ _ _ _)))))
   | '_' `notElem` unpackFS srcTxt, unpackFS srcTxt /= underscoredSrcTxt
-  ]
+  = (suggest "Use underscore" (reLoc x) (reLoc y) [r])
+      { ideaNote = [ RequiresExtension "NumericUnderscores" ] } : acc
   where
     underscoredSrcTxt = addUnderscore (unpackFS srcTxt)
     y :: LocatedAn NoEpAnns (HsExpr GhcPs)
     y = noLocA $ HsOverLit noExtField $ ol{ol_val = HsFractional fracLit{fl_text = SourceText (fsLit underscoredSrcTxt)}}
     r = Replace Expr (toSSA x) [("a", toSSA y)] "a"
-suggestUnderscore _ = mempty
+suggestUnderscore !acc _ = acc
 
 addUnderscore :: String -> String
 addUnderscore intStr = numLitToStr underscoredNumLit
