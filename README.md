@@ -2,7 +2,7 @@
 
 ## Performance of this fork
 
-This fork lints code as HLint 3.10 (commit `1cc19085`) does, several times faster and with less memory, and fixes some crashes and wrong suggestions. It also includes four upstream PRs that are not merged yet. The changes are in [PRs 1 to 25](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
+This fork lints code as HLint 3.10 (commit `1cc19085`) does, many times faster and with less memory, and fixes some crashes and wrong suggestions. It also includes four upstream PRs that are not merged yet. The changes are in [PRs 1 to 36](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
 
 ### Measurements
 
@@ -10,15 +10,15 @@ GHC's `compiler/` directory (863 files, 582,353 lines) with HLint's default conf
 
 | Run | HLint 3.10 | This fork | Difference |
 |---|---|---|---|
-| Default settings | 159.9 s, 0.93 GB (one thread) | 5.7 s, 1.36 GB (a thread for each processor) | 28x faster |
-| One thread (`-j1`) | 159.9 s, 0.93 GB | 18.7 s, 0.53 GB | 8.5x faster |
-| A thread for each processor (`-j`) | 25.1 s, 3.72 GB | 5.8 s, 1.38 GB | 4.3x faster |
-| Instructions, one thread | 3,296 billion | 343 billion | 9.6x fewer |
-| One file (`GHC/Data/Maybe.hs`) | 126 ms, 114 MiB | 101 ms, 101 MiB | 20% faster |
+| Default settings | 159.9 s, 0.93 GB (one thread) | 1.00 s, 1.21 GB (a thread for each processor) | 160x faster |
+| One thread (`-j1`) | 159.9 s, 0.93 GB | 6.9 s, 0.49 GB | 23x faster |
+| A thread for each processor (`-j`) | 25.1 s, 3.72 GB | 1.00 s, 1.21 GB | 25x faster |
+| Instructions, one thread | 3,296 billion | 114 billion | 29x fewer |
+| One file (`GHC/Data/Maybe.hs`) | 126 ms, 114 MiB | 96 ms, 100 MiB | 24% faster |
 
 On GHC's `compiler/`, the fork reports 9,212 of HLint 3.10's 9,216 ideas, identical in every detail. The other 4 are "Eta reduce" ideas in a module that uses `Strict`, which [#16](https://github.com/rgoomar/hlint/pull/16) removes because they would change when the program evaluates arguments. The fork also reports 120 "Use underscore" suggestions, because [#23](https://github.com/rgoomar/hlint/pull/23) lets hints see the extensions that HLint parses with, and `NumericUnderscores` is one of them. The crash fixes only change the output where HLint 3.10 stopped or never finished.
 
-On the machine used for these measurements, 10 threads are faster than one for each processor: `-j10` takes 3.5 s and 1.03 GB. With more threads, the operating system deschedules threads far more often, and each garbage collection has to wait for every thread to stop.
+With [#27](https://github.com/rgoomar/hlint/pull/27) removing contention on the global timing map when `--timing` is not set, linting with one thread for each processor (`-j`, 1.00 s, 1.21 GB) is now faster than `-j10` (1.29 s, 0.79 GB), though `-j10` still uses less memory.
 
 ### The changes
 
@@ -35,6 +35,16 @@ Performance, with identical output:
 | [#8](https://github.com/rgoomar/hlint/pull/8) | Share per-module hint work between declarations, and match `[Char]` directly | 2.5% fewer instructions on its own, 23% once the other changes are in |
 | [#9](https://github.com/rgoomar/hlint/pull/9) | Build the parser's `DynFlags` once for each list of extensions | One-file run 119 ms to 97 ms |
 | [#10](https://github.com/rgoomar/hlint/pull/10) | Filter and evaluate each file's ideas in the thread that linted it | Peak memory with `-j` 3.9 GB to 2.7 GB |
+| [#27](https://github.com/rgoomar/hlint/pull/27) | Only record timings when `--timing` or `--verbose` is set | Default `-j` 5.56 s to 2.20 s (10.22 s to 1.17 s sys) |
+| [#28](https://github.com/rgoomar/hlint/pull/28) | Add direct pattern-matching AST traversals (`GHC.Util.Traverse`) | Foundation for direct hint traversals; verified against Uniplate |
+| [#29](https://github.com/rgoomar/hlint/pull/29) | Pre-index settings hints once and short-circuit `Restrict`, `Smell`, `Fixities`, and `Apply` | 10.4% fewer instructions |
+| [#30](https://github.com/rgoomar/hlint/pull/30) | Fuse `Hint.Match.Index` candidate lookup with direct traversal and dense vectors | 6.6% fewer instructions |
+| [#31](https://github.com/rgoomar/hlint/pull/31) | Pre-index `Scope` with lazy `IntSet`s and avoid `Data.Data` in common `Unify` cases | 2.5% fewer instructions |
+| [#32](https://github.com/rgoomar/hlint/pull/32) | Check extension usage in a single direct pass in `Hint.Extensions` | 6.8% fewer instructions |
+| [#33](https://github.com/rgoomar/hlint/pull/33) | Use single-pass direct traversals in `Hint.Bracket`, `Hint.Pattern`, and `Hint.List` | 25.9% fewer instructions |
+| [#34](https://github.com/rgoomar/hlint/pull/34) | Move remaining built-in hints onto direct AST traversals | 12.8% fewer instructions |
+| [#35](https://github.com/rgoomar/hlint/pull/35) | Parse directly from `ByteString` `StringBuffer`, resolve fixities in one pass, and pre-filter comments and TH quotes | 30.0% fewer instructions |
+| [#36](https://github.com/rgoomar/hlint/pull/36) | Schedule largest files first with a lock-free task index in `Parallel` | Peak memory with `-j10` 935 MB to 778 MB |
 
 Crashes and hangs:
 
