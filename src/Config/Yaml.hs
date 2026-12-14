@@ -1,6 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ImportQualifiedPost #-}
-{-# LANGUAGE CPP #-}
+{-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE OverloadedStrings, ViewPatterns, RecordWildCards, GeneralizedNewtypeDeriving, TupleSections #-}
 
@@ -12,16 +12,6 @@ module Config.Yaml(
     settingsFromConfigYaml,
     isBuiltinYaml,
     ) where
-
-#if defined(MIN_VERSION_aeson)
-#if MIN_VERSION_aeson(2,0,0)
-#define AESON 2
-#else
-#define AESON 1
-#endif
-#else
-#define AESON 2
-#endif
 
 import GHC.Driver.Ppr
 import GHC.Driver.Errors.Types
@@ -35,11 +25,13 @@ import Data.List.Extra
 import Data.Tuple.Extra
 import Control.Applicative
 import Control.Monad.Extra
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BS8
 import Data.Text qualified as T
 import Data.Vector qualified as V
-import Data.ByteString.Char8 qualified as BS
 import Data.HashMap.Strict qualified as Map
 import Data.HashSet qualified as Set
+import System.FilePath (takeDirectory, (</>))
 import GHC.Util.Traverse (exprUniverse)
 import GHC.All
 import Fixity
@@ -60,54 +52,14 @@ import GHC.Util (baseDynFlags, Scope, scopeCreate)
 import Language.Haskell.GhclibParserEx.GHC.Hs.ExtendInstances
 import Language.Haskell.GhclibParserEx.GHC.Types.Name.Reader
 import Data.Char
-#if AESON == 2
+import Data.Aeson (FromJSON(..), Value(..))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
-#endif
-
-#ifdef HS_YAML
-
-import Data.YAML (Pos)
-import Data.YAML.Aeson (encode1Strict, decode1Strict)
-import Data.Aeson hiding (encode)
 import Data.Aeson.Types (Parser, parseEither)
-import Data.ByteString qualified as BSS
+import Yamlet qualified as Y
+import Yamlet.Aeson (ViaAeson(..))
+import Yamlet.Value qualified as YV
 
-decodeFileEither :: FilePath -> IO (Either (Pos, String) ConfigYaml)
-decodeFileEither path = decode1Strict <$> BSS.readFile path
-
-decodeEither' :: BSS.ByteString -> Either (Pos, String) ConfigYaml
-decodeEither' = decode1Strict
-
-displayException :: (Pos, String) -> String
-displayException = show
-
-encode :: Value -> BSS.ByteString
-encode = encode1Strict
-
-#else
-
-import Data.Yaml hiding (decodeFileEither)
-import Data.Yaml.Include
-import Control.Exception.Extra
-
-#endif
-
-#if AESON == 1
-type ObjectMap = Map.HashMap T.Text Value
-
-objLookup :: T.Text -> ObjectMap -> Maybe Value
-objLookup = Map.lookup
-
-objKeys :: ObjectMap -> [T.Text]
-objKeys = Map.keys
-
-objToList :: ObjectMap -> [(T.Text, Value)]
-objToList = Map.toList
-
-objSize :: ObjectMap -> Int
-objSize = Map.size
-#else
 type ObjectMap = KM.KeyMap Value
 
 objLookup :: T.Text -> ObjectMap -> Maybe Value
@@ -121,7 +73,6 @@ objToList = map (first Key.toText) . KM.toList
 
 objSize :: ObjectMap -> Int
 objSize = KM.size
-#endif
 
 -- | Read a config file in YAML format. Takes a filename, and optionally the contents.
 --   Fails if the YAML doesn't parse or isn't valid HLint YAML
@@ -129,27 +80,71 @@ readFileConfigYaml :: FilePath -> Maybe String -> IO ConfigYaml
 readFileConfigYaml file contents = timedIO "Config" file $ do
     val <- case contents of
         Nothing -> do
-#ifdef HS_YAML
-            decodeYamlFile file
-#else
             bs <- BS.readFile file
-            if BS.isInfixOf (BS.pack "!include") bs
-                then decodeYamlFile file
-                else pure $ decodeYamlBS bs
-#endif
-        Just src -> pure $ decodeYamlBS (BS.pack src)
+            if BS.isInfixOf includeMarker bs
+                then decodeWithIncludes file bs
+                else pure $ decodeBS bs
+        Just src -> pure $ mapLeft (fmtErrors file) $
+            if isBuiltinYaml file
+                then mapRight getConfigYamlBuiltin $ Y.decodeText $ T.pack src
+                else mapRight getConfigYamlUser $ Y.decodeText $ T.pack src
     case val of
-        Left e -> fail $ "Failed to read YAML configuration file " ++ file ++ "\n  " ++ displayException e
+        Left err -> fail $ "Failed to read YAML configuration file " ++ file ++ "\n" ++ err
         Right v -> pure v
     where
-        decodeYamlFile f =
-            if isBuiltinYaml f
-                then mapRight getConfigYamlBuiltin <$> decodeFileEither f
-                else mapRight getConfigYamlUser <$> decodeFileEither f
-        decodeYamlBS bs =
+        includeMarker = BS8.pack "!include"
+
+        fmtErrors f errs = intercalate "\n" (map (Y.prettyError f) $ NE.toList errs)
+
+        decodeBS bs = mapLeft (fmtErrors file) $
             if isBuiltinYaml file
-                then mapRight getConfigYamlBuiltin $ decodeEither' bs
-                else mapRight getConfigYamlUser $ decodeEither' bs
+                then mapRight getConfigYamlBuiltin $ Y.decode bs
+                else mapRight getConfigYamlUser $ Y.decode bs
+
+        decodeWithIncludes f bs = do
+            eVal <- expandIncludesFile [] f bs
+            pure $ case eVal of
+                Left err -> Left err
+                Right aesonVal ->
+                    if isBuiltinYaml file
+                        then mapRight getConfigYamlBuiltin $ parseEither parseJSON aesonVal
+                        else mapRight getConfigYamlUser $ parseEither parseJSON aesonVal
+
+        expandIncludesFile seen f bs = case Y.decode bs :: Either (NE.NonEmpty Y.Error) YV.Value of
+            Left errs -> pure $ Left (fmtErrors f errs)
+            Right yv -> expandYV (f : seen) (takeDirectory f) yv
+
+        expandYV seen dir yv = case yv of
+            YV.Tagged tag (YV.String p)
+                | tag == "!include" -> do
+                    let target = dir </> T.unpack p
+                    if target `elem` seen
+                        then pure $ Left ("Cyclic !include detected: " ++ target)
+                        else BS.readFile target >>= expandIncludesFile seen target
+            YV.Tagged _ inner -> expandYV seen dir inner
+            YV.Sequence xs -> fmap (Array . V.fromList) . sequence <$> mapM (expandYV seen dir) xs
+            YV.Mapping kvs -> do
+                let go [] = pure (Right [])
+                    go ((k, v) : rest) = do
+                        ev <- expandYV seen dir v
+                        case ev of
+                            Left err -> pure (Left err)
+                            Right av -> do
+                                er <- go rest
+                                pure $ fmap ((Key.fromText (yvKeyText k), av) :) er
+                fmap (Object . KM.fromList) <$> go kvs
+            YV.Null -> pure $ Right Null
+            YV.Bool b -> pure $ Right (Bool b)
+            YV.Int n -> pure $ Right (Number (fromIntegral n))
+            YV.Float (YV.Finite s) -> pure $ Right (Number s)
+            YV.Float _ -> pure $ Right Null
+            YV.String t -> pure $ Right (String t)
+
+        yvKeyText (YV.String t) = t
+        yvKeyText (YV.Int n) = T.pack (show n)
+        yvKeyText (YV.Bool b) = if b then "true" else "false"
+        yvKeyText YV.Null = "null"
+        yvKeyText other = T.pack (YV.describe other)
 
 isBuiltinYaml :: FilePath -> Bool
 isBuiltinYaml = (== "data/hlint.yaml")
@@ -205,10 +200,10 @@ parseFail (Val focus path) msg = fail $
     "Along path: " ++ unwords steps ++ "\n" ++
     "When at: " ++ fst (word1 $ show focus) ++ "\n" ++
     -- aim to show a smallish but relevant context
-    dotDot (fromMaybe (encode focus) $ listToMaybe $ dropWhile (\x -> BS.length x > 250) $ map encode contexts)
+    dotDot (fromMaybe (Y.encodeText focus) $ listToMaybe $ dropWhile (\x -> T.length x > 250) $ map Y.encodeText contexts)
     where
         (steps, contexts) = Prelude.unzip $ reverse path
-        dotDot x = let (a,b) = BS.splitAt 250 x in BS.unpack a ++ (if BS.null b then "" else "...")
+        dotDot x = let (a,b) = T.splitAt 250 x in T.unpack a ++ (if T.null b then "" else "...")
 
 parseArray :: Val -> Parser [Val]
 parseArray v@(getVal -> Array xs) = go 0 (V.toList xs)
@@ -222,8 +217,19 @@ parseArray v@(getVal -> Array xs) = go 0 (V.toList xs)
 parseArray v = pure [v]
 
 parseObject :: Val -> Parser ObjectMap
-parseObject (getVal -> Object x) = pure x
+parseObject (getVal -> Object x) = pure (expandMergeKeys x)
 parseObject v = parseFail v "Expected an Object"
+
+-- | Expand YAML 1.1 merge keys (@<<: *anchor@ or @<<: [*a, *b]@) so existing
+--   configs continue working under Yamlet's YAML 1.2 parser.
+expandMergeKeys :: ObjectMap -> ObjectMap
+expandMergeKeys mp = case KM.lookup "<<" mp of
+    Nothing -> mp
+    Just (Object m) -> KM.union (KM.delete "<<" mp) (expandMergeKeys m)
+    Just (Array xs) ->
+        let merged = foldr (\v acc -> case v of Object m -> KM.union (expandMergeKeys m) acc; _ -> acc) KM.empty xs
+         in KM.union (KM.delete "<<" mp) merged
+    Just _ -> mp
 
 parseObject1 :: Val -> Parser (String, Val)
 parseObject1 v = do
@@ -329,9 +335,11 @@ configParseImportDecl = parseImportDeclPrepared configPreparedParseFlags
 
 newtype ConfigYamlBuiltin = ConfigYamlBuiltin { getConfigYamlBuiltin :: ConfigYaml }
   deriving (Semigroup, Monoid)
+  deriving Y.FromYaml via ViaAeson ConfigYamlBuiltin
 
 newtype ConfigYamlUser = ConfigYamlUser { getConfigYamlUser :: ConfigYaml }
   deriving (Semigroup, Monoid)
+  deriving Y.FromYaml via ViaAeson ConfigYamlUser
 
 instance FromJSON ConfigYamlBuiltin where
     parseJSON Null = pure mempty
