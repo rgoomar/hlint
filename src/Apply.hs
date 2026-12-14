@@ -179,7 +179,7 @@ removeRequiresExtensionNotes m
         [] -> x
         ns -> x{ideaNote = filter keep ns}
     where
-        exts = Set.fromList $ concatMap snd $ languagePragmas $ pragmas (comments (hsmodAnn (hsmodExt . unLoc . ghcModule $ m)))
+        exts = modLangExtSet m
         keep (RequiresExtension x) = not $ x `Set.member` exts
         keep _ = True
 
