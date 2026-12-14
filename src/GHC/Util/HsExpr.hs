@@ -32,6 +32,7 @@ import Control.Monad.Trans.State
 import Control.Monad.Trans.Writer.CPS
 
 import Data.Data
+import GHC.Util.Traverse (exprChildren)
 import GHC.Util.Uniplate
 import Data.List.Extra
 import Data.Tuple.Extra
@@ -68,7 +69,7 @@ paren x
 
 universeParentExp :: Data a => a -> [(Maybe (Int, LHsExpr GhcPs), LHsExpr GhcPs)]
 universeParentExp xs = concat [(Nothing, x) : f x | x <- childrenBi xs]
-    where f p = concat [(Just (i,p), c) : f c | (i,c) <- zipFrom 0 $ children p]
+    where f p = concat [(Just (i,p), c) : f c | (i,c) <- zipFrom 0 $ exprChildren p]
 
 
 apps :: [LHsExpr GhcPs] -> LHsExpr GhcPs
