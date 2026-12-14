@@ -51,24 +51,28 @@ import Language.Haskell.GhclibParserEx.GHC.Hs
 import Language.Haskell.GhclibParserEx.GHC.Types.Name.Reader
 import GHC.Util
 
--- FIXME: The settings should be partially applied, but that's hard to orchestrate right now
 restrictHint :: [Setting] -> ModuHint
-restrictHint settings scope m =
-    -- Comments appearing without an empty line before the first
-    -- declaration in a module are now associated with the declaration
-    -- not the module so to be safe, look also at `firstDeclComments
-    -- modu`
-    -- (https://gitlab.haskell.org/ghc/ghc/-/merge_requests/9517).
-    let annsMod = modComments m
-        annsFirstDecl = firstDeclComments m
-        ps   = pragmas annsMod ++ pragmas annsFirstDecl
-        opts = flags ps
-        exts = languagePragmas ps in
-    checkPragmas modu opts exts rOthers ++
-    maybe [] (checkImports modu $ hsmodImports (unLoc (ghcModule m))) (Map.lookup RestrictModule rOthers) ++
-    checkFunctions scope modu (hsmodDecls (unLoc (ghcModule m))) rFunction
+restrictHint settings =
+    if fst rFunction && Map.null (snd rFunction) && Map.null rOthers
+        then \_ _ -> []
+        else \scope m ->
+            -- Comments appearing without an empty line before the first
+            -- declaration in a module are now associated with the declaration
+            -- not the module so to be safe, look also at `firstDeclComments
+            -- modu`
+            -- (https://gitlab.haskell.org/ghc/ghc/-/merge_requests/9517).
+            let modu = modName (ghcModule m)
+                annsMod = modComments m
+                annsFirstDecl = firstDeclComments m
+                ps   = pragmas annsMod ++ pragmas annsFirstDecl
+                opts = flags ps
+                exts = languagePragmas ps in
+            (if Map.member RestrictFlag rOthers || Map.member RestrictExtension rOthers
+                then checkPragmas modu opts exts rOthers
+                else []) ++
+            maybe [] (checkImports modu $ hsmodImports (unLoc (ghcModule m))) (Map.lookup RestrictModule rOthers) ++
+            checkFunctions scope modu (hsmodDecls (unLoc (ghcModule m))) rFunction
     where
-        modu = modName (ghcModule m)
         (rFunction, rOthers) = restrictions settings
 
 ---------------------------------------------------------------------
@@ -286,11 +290,13 @@ importListToIdents =
     fromId (Exact _)  = Nothing
 
 checkFunctions :: Scope -> String -> [LHsDecl GhcPs] -> RestrictFunctions -> [Idea]
+checkFunctions _ _ _ (True, mp) | Map.null mp = []
 checkFunctions scope modu decls (def, mp) =
     [ (ideaMessage message $ ideaNoTo $ warn hint (reLoc x) (reLoc x) []){ideaDecl = [dname]}
     | d <- decls
     , let dname = fromMaybe "" (declName d)
     , x <- universeBi d :: [LocatedN RdrName]
+    , not def || Map.member (rdrNameStr x) mp
     , let xMods = possModules scope x
     , let (withins, message, typeApp) = fromMaybe ([("","") | def], Nothing, Nothing) (findFunction mp x xMods)
     , hint <- maybeToList $ restrictFunctionHint modu dname withins typeApp typeAppCounts typeAppSites x
@@ -325,11 +331,14 @@ restrictFunctionHint
     -> Map SrcSpanD TypeAppCount -> Set SrcSpanD -> LocatedN RdrName -> Maybe String
 restrictFunctionHint modu dname withins typeApp typeAppCounts typeAppSites x
     | not $ within modu dname withins = Just "Avoid restricted function"
-    | not $ sp `Set.member` typeAppSites = Nothing
     | otherwise = case typeApp of
-        Just (TypeAppRequired n) | typeAppFixed count < n -> Just "Use visible type application"
-        Just TypeAppForbidden | typeAppWritten count > 0 -> Just "Avoid visible type application"
-        _ -> Nothing
+        Nothing -> Nothing
+        Just (TypeAppRequired n)
+            | sp `Set.member` typeAppSites, typeAppFixed count < n -> Just "Use visible type application"
+            | otherwise -> Nothing
+        Just TypeAppForbidden
+            | sp `Set.member` typeAppSites, typeAppWritten count > 0 -> Just "Avoid visible type application"
+            | otherwise -> Nothing
   where
     sp = SrcSpanD (locA (getLoc x))
     count = Map.findWithDefault noTypeApps sp typeAppCounts
