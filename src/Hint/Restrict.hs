@@ -22,7 +22,7 @@ foo = nub s
 </TEST>
 -}
 
-import Hint.Type(ModuHint,ModuleEx(..),Idea(..),Severity(..),warn,rawIdea,modComments,firstDeclComments)
+import Hint.Type(ModuHint,ModuleEx(..),Idea(..),Severity(..),warn,rawIdea)
 import Config.Type
 import Util
 
@@ -60,11 +60,8 @@ restrictHint settings =
         then \_ _ -> []
         else \scope m ->
             let modu = modName (ghcModule m)
-                annsMod = modComments m
-                annsFirstDecl = firstDeclComments m
-                ps   = pragmas annsMod ++ pragmas annsFirstDecl
-                opts = flags ps
-                exts = languagePragmas ps in
+                opts = modOptFlags m
+                exts = modLangPragmas m in
             (if Map.null rPragmas
                 then []
                 else checkPragmas modu opts exts rPragmas) ++

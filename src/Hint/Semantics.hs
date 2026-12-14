@@ -31,16 +31,11 @@ import Language.Haskell.GhclibParserEx.GHC.Hs.ExtendInstances
 
 import Config.Type
 import GHC.All
-import GHC.Util
 
 -- | Whether the module's LANGUAGE pragmas turn an extension on: the last of
 --   its name and its @No@ form wins.
 pragmaOn :: String -> ModuleEx -> Bool
-pragmaOn ext m = maybe False ((== ext) . snd) $ unsnoc [x | x <- exts, x == ext || x == "No" ++ ext]
-    where
-        -- Comments appearing without a line-break before the first
-        -- declaration are associated with the declaration, so look there too.
-        exts = concatMap snd $ languagePragmas $ pragmas (modComments m) ++ pragmas (firstDeclComments m)
+pragmaOn ext m = maybe False ((== ext) . snd) $ unsnoc [x | x <- modLangExts m, x == ext || x == "No" ++ ext]
 
 strictOn :: ModuleEx -> Bool
 strictOn = pragmaOn "Strict"

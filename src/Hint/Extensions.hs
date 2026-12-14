@@ -263,7 +263,7 @@ data T = MkT -- @NoRefactor: refactor requires GHC >= 9.6.1
 
 module Hint.Extensions(extensionsHint) where
 
-import Hint.Type(ModuHint,rawIdea,Severity(Warning),Note(..),toSSAnc,ghcModule,modComments,firstDeclComments)
+import Hint.Type(ModuHint,rawIdea,Severity(Warning),Note(..),toSSAnc,ghcModule,modLangPragmas,modParsedExts)
 import Extension
 
 import Data.Bits ((.|.), (.&.), shiftL)
@@ -322,15 +322,11 @@ extensionsHint _ x
             if null after then "" else comment_ (mkLanguagePragmas sl $ map fst after)
     ]
   where
-    -- Comments appearing without an empty line before the first
-    -- declaration in a module are now associated with the declaration
-    -- not the module so to be safe, look also at `firstDeclComments x`
-    -- (https://gitlab.haskell.org/ghc/ghc/-/merge_requests/9517).
-    langPragmas = languagePragmas $ pragmas (modComments x) ++ pragmas (firstDeclComments x)
+    langPragmas = modLangPragmas x
 
     -- All the extensions defined to be used.
     extensions :: Set Extension
-    extensions = Set.fromList $ concatMap (mapMaybe readExtension . snd) langPragmas
+    extensions = Set.fromList (modParsedExts x)
 
     -- Collect all extension-usage facts in a single direct pass over the module.
     !(Facts !bits !modDerives) = collectFacts (ghcModule x)

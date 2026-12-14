@@ -32,21 +32,18 @@ f = -0x12abc.523defp+172345 -- @Suggestion -0x1_2abc.523d_efp+172_345 @NoRefacto
 {-# LANGUAGE BangPatterns #-}
 module Hint.NumLiteral (numLiteralHint) where
 
-import GHC.All (configuredExtensions)
+import GHC.All (configuredExtensions, modParsedExts)
 import GHC.Hs
 import GHC.Data.FastString
 import GHC.LanguageExtensions.Type (Extension (..))
 import GHC.Types.SrcLoc
 import GHC.Types.SourceText
-import GHC.Util.ApiAnnotation (extensions)
 import Data.Char (isDigit, isOctDigit, isHexDigit)
-import Data.Foldable (toList)
 import Data.List (intercalate)
-import Data.Set (union)
 import GHC.Util.Traverse (foldlDeclExprs)
 import Refact.Types
 
-import Hint.Type (DeclHint, toSSA, modComments, firstDeclComments)
+import Hint.Type (DeclHint, toSSA)
 import Idea (Idea(..), Note(..), suggest)
 
 numLiteralHint :: DeclHint
@@ -54,20 +51,13 @@ numLiteralHint _ modu =
   -- TODO: there's a subtle bug when the module disables `NumericUnderscores`.
   -- This seems pathological, though, because who would enable it for their
   -- project but disable it in specific files?
-  if NumericUnderscores `elem` activeExtensions then
+  if NumericUnderscores `elem` configuredExtensions modu || NumericUnderscores `elem` modParsedExts modu then
      \d -> case foldlDeclExprs suggestUnderscore [] d of
              [] -> []
              [a] -> [a]
              xs -> reverse xs
   else
      const []
-  where
-    -- Comments appearing without an empty line before the first
-    -- declaration in a module are now associated with the declaration
-    -- not the module so to be safe, look also at `firstDeclComments
-    -- modu` (https://gitlab.haskell.org/ghc/ghc/-/merge_requests/9517).
-    moduleExtensions = extensions (modComments modu) `union` extensions (firstDeclComments modu)
-    activeExtensions = configuredExtensions modu <> toList moduleExtensions
 
 suggestUnderscore :: [Idea] -> LHsExpr GhcPs -> [Idea]
 suggestUnderscore !acc x@(L _ (HsOverLit _ ol@(OverLit _ (HsIntegral intLit@(IL (SourceText srcTxt) _ _)))))
