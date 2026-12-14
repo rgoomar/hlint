@@ -11,6 +11,7 @@ import Control.Exception.Extra
 import Control.Concurrent.Extra
 import System.Console.CmdArgs.Verbosity
 import GHC.Util.DynFlags
+import Data.Either.Extra (fromRight)
 import Data.List.Extra
 import GHC.Conc
 import System.Directory
@@ -207,7 +208,15 @@ getIdeas cmd@CmdMain{..} settings keep = do
         hints = allHints settings
     if cmdCross
         then filter keep <$> applyHintFiles flags settings cmdFiles
-        else concat <$> parallel (workerCount cmd) [finish =<< applyHintFileWith flags settings hints x Nothing | x <- cmdFiles]
+        else do
+            let j = workerCount cmd
+            if j <= 1
+                then concat <$> parallel 1 [finish =<< applyHintFileWith flags settings hints x Nothing | x <- cmdFiles]
+                else do
+                    sized <- mapM (\x -> do
+                        sz <- if x == "-" then pure 0 else fromRight 0 <$> try_ (getFileSize x)
+                        pure (sz, finish =<< applyHintFileWith flags settings hints x Nothing)) cmdFiles
+                    concat <$> parallelPrioritised j sized
     where
         finish :: [Idea] -> IO [Idea]
         finish = mapM (evaluate . forceIdea) . filter keep
