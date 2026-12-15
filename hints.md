@@ -1189,17 +1189,17 @@ Does not support refactoring.
 <td>
 Example: 
 <pre>
-{-# LANGUAGE NumericUnderscores #-} 
-3.14159265359
+{-# LANGUAGE NumericUnderscores, LexicalNegation #-} 
+f = -0x12abc.523defp+172345
 </pre>
 Found:
 <code>
-3.14159265359
+-0x12abc.523defp+172345
 </code>
 <br>
 Suggestion:
 <code>
-3.141_592_653_59
+-0x1_2abc.523d_efp+172_345
 </code>
 <br>
 </td>
