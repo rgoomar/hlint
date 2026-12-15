@@ -1,3 +1,4 @@
+{-# LANGUAGE ImportQualifiedPost #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ViewPatterns, ScopedTypeVariables #-}
@@ -130,6 +131,7 @@ x = f $ \(Proxy @a) -> True
 
 module Hint.Bracket(bracketHint, bracketExpr, bracketExprParCheck, dollarOne, bracketDeclNonExpr, isAnnOrSpliceDecl) where
 
+import Data.List qualified as List
 import Hint.Type(DeclHint,Idea(..),rawIdea,warn,suggest,Severity(..),toRefactSrcSpan,toSSA)
 import GHC.Util.Traverse
 import Refact.Types
@@ -147,7 +149,7 @@ import Language.Haskell.GhclibParserEx.GHC.Utils.Outputable
 bracketHint :: DeclHint
 bracketHint _ _ x =
   revFast $
-    let !acc1 = foldl' (flip (bracketExpr True)) [] (topExprs x)
+    let !acc1 = List.foldl' (flip (bracketExpr True)) [] (topExprs x)
      in bracketDeclNonExpr x acc1
    where
      revFast [] = []
@@ -170,9 +172,9 @@ isAnnOrSpliceDecl _ = False
 
 bracketDeclNonExpr :: LHsDecl GhcPs -> [Idea] -> [Idea]
 bracketDeclNonExpr x !acc0 =
-  let !acc1 = foldl' (flip (bracketType False)) acc0 (topTypes x)
-      !acc2 = foldl' (flip (bracketPat False)) acc1 (declTopPats x)
-   in foldl' (\acc fld -> foldl' (flip (:)) acc (fieldDecl fld)) acc2 (declConDeclFields x)
+  let !acc1 = List.foldl' (flip (bracketType False)) acc0 (topTypes x)
+      !acc2 = List.foldl' (flip (bracketPat False)) acc1 (declTopPats x)
+   in List.foldl' (\acc fld -> List.foldl' (flip (:)) acc (fieldDecl fld)) acc2 (declConDeclFields x)
   where
      -- Remove single-atom contexts like @(c) => ...@ from declaration contexts
      -- before extracting top-level types (without touching expressions/patterns).

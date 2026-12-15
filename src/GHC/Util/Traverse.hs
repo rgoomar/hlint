@@ -62,6 +62,7 @@ module GHC.Util.Traverse
 
 import Control.Monad.Trans.State.Strict (State, evalState, get, put)
 import Data.Data (Data)
+import Data.List qualified as List
 import Data.List.NonEmpty qualified as NE
 import GHC.Data.BooleanFormula (BooleanFormula(..))
 import GHC.Hs
@@ -1601,7 +1602,7 @@ replaceNthType !target !rep o@(L loc t) = case t of
   HsExplicitListTy ext prom ts -> L loc (HsExplicitListTy ext prom (replaceListAt target rep ts))
   HsExplicitTupleTy ext prom ts -> L loc (HsExplicitTupleTy ext prom (replaceListAt target rep ts))
   HsQualTy ext (L l ctx) body ->
-    L loc $ evalState (HsQualTy ext <$> (L l <$> mapM step ctx) <*> step body) 0
+    L loc $ evalState (HsQualTy ext . L l <$> mapM step ctx <*> step body) 0
   HsForAllTy ext tele body ->
     L loc $ evalState (HsForAllTy ext <$> repTele tele <*> step body) 0
   HsRecTy ext flds ->
@@ -1646,8 +1647,8 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
   SectionL _ e1 e2 -> let !acc1 = f acc0 e1 in f acc1 e2
   SectionR _ e1 e2 -> let !acc1 = f acc0 e1 in f acc1 e2
   HsIf _ e1 e2 e3 -> let !acc1 = f acc0 e1; !acc2 = f acc1 e2 in f acc2 e3
-  ExplicitList _ es -> foldl' f acc0 es
-  ExplicitTuple _ args _ -> foldl' goTupArg acc0 args
+  ExplicitList _ es -> List.foldl' f acc0 es
+  ExplicitTuple _ args _ -> List.foldl' goTupArg acc0 args
   ExplicitSum _ _ _ e1 -> f acc0 e1
   HsGetField _ e1 _ -> f acc0 e1
   HsStatic _ e1 -> f acc0 e1
@@ -1658,15 +1659,15 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
   HsUntypedSplice _ HsQuasiQuote{} -> acc0
   HsLam _ _ mg -> goMG acc0 mg
   HsCase _ e1 mg -> let !acc1 = f acc0 e1 in goMG acc1 mg
-  HsMultiIf _ grhss -> foldl' goGRHS acc0 grhss
+  HsMultiIf _ grhss -> List.foldl' goGRHS acc0 grhss
   HsLet _ binds e1 -> let !acc1 = goLocalBinds acc0 binds in f acc1 e1
-  HsDo _ _ (L _ stmts) -> foldl' goStmt acc0 stmts
-  RecordCon _ _ (HsRecFields _ flds _) -> foldl' (\acc (L _ (HsFieldBind _ _ e1 _)) -> f acc e1) acc0 flds
+  HsDo _ _ (L _ stmts) -> List.foldl' goStmt acc0 stmts
+  RecordCon _ _ (HsRecFields _ flds _) -> List.foldl' (\acc (L _ (HsFieldBind _ _ e1 _)) -> f acc e1) acc0 flds
   RecordUpd _ e1 flds ->
     let !acc1 = f acc0 e1
      in case flds of
-          RegularRecUpdFields _ fs -> foldl' (\acc (L _ (HsFieldBind _ _ e2 _)) -> f acc e2) acc1 fs
-          OverloadedRecUpdFields _ fs -> foldl' (\acc (L _ (HsFieldBind _ _ e2 _)) -> f acc e2) acc1 fs
+          RegularRecUpdFields _ fs -> List.foldl' (\acc (L _ (HsFieldBind _ _ e2 _)) -> f acc e2) acc1 fs
+          OverloadedRecUpdFields _ fs -> List.foldl' (\acc (L _ (HsFieldBind _ _ e2 _)) -> f acc e2) acc1 fs
   ArithSeq _ _ info -> case info of
     From e1 -> f acc0 e1
     FromThen e1 e2 -> let !acc1 = f acc0 e1 in f acc1 e2
@@ -1677,23 +1678,23 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
     let !acc1 = f acc0 e1
         !acc2 = goOuterBndrs acc1 bndrs
      in goType acc2 ty
-  _ -> foldl' f acc0 (exprChildren orig)
+  _ -> List.foldl' f acc0 (exprChildren orig)
   where
     goTupArg !acc (Present _ e1) = f acc e1
     goTupArg !acc (Missing _) = acc
 
-    goMG !acc (MG _ (L _ alts)) = foldl' goMatch acc alts
+    goMG !acc (MG _ (L _ alts)) = List.foldl' goMatch acc alts
 
     goMatch !acc (L _ (Match _ _ (L _ pats) grhss)) =
-      let !acc1 = foldl' goPat acc pats
+      let !acc1 = List.foldl' goPat acc pats
        in goGRHSs acc1 grhss
 
     goGRHSs !acc (GRHSs _ grhss binds) =
-      let !acc1 = foldl' goGRHS acc grhss
+      let !acc1 = List.foldl' goGRHS acc grhss
        in goLocalBinds acc1 binds
 
     goGRHS !acc (L _ (GRHS _ stmts body)) =
-      let !acc1 = foldl' goStmt acc stmts
+      let !acc1 = List.foldl' goStmt acc stmts
        in f acc1 body
 
     goStmt !acc (L _ s) = case s of
@@ -1702,20 +1703,20 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
       BodyStmt _ body _ _ -> f acc body
       LetStmt _ binds -> goLocalBinds acc binds
       ParStmt _ blocks _ _ ->
-        foldl' (\a (ParStmtBlock _ stmts _ _) -> foldl' goStmt a stmts) acc blocks
+        List.foldl' (\a (ParStmtBlock _ stmts _ _) -> List.foldl' goStmt a stmts) acc blocks
       TransStmt _ _ stmts _ using mby _ _ _ ->
-        let !a1 = foldl' goStmt acc stmts
+        let !a1 = List.foldl' goStmt acc stmts
             !a2 = f a1 using
          in case mby of
               Nothing -> a2
               Just by -> f a2 by
-      RecStmt _ (L _ stmts) _ _ _ _ _ -> foldl' goStmt acc stmts
+      RecStmt _ (L _ stmts) _ _ _ _ _ -> List.foldl' goStmt acc stmts
 
     goLocalBinds !acc (HsValBinds _ (ValBinds _ binds sigs)) =
-      let !acc1 = foldl' goLBind acc binds
-       in foldl' goLSig acc1 sigs
+      let !acc1 = List.foldl' goLBind acc binds
+       in List.foldl' goLSig acc1 sigs
     goLocalBinds !acc (HsIPBinds _ (IPBinds _ binds)) =
-      foldl' (\a (L _ (IPBind _ _ e1)) -> f a e1) acc binds
+      List.foldl' (\a (L _ (IPBind _ _ e1)) -> f a e1) acc binds
     goLocalBinds !acc EmptyLocalBinds{} = acc
 
     goLBind !acc (L _ b) = case b of
@@ -1741,15 +1742,15 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
       AsPat _ _ p1 -> goPat acc p1
       ParPat _ p1 -> goPat acc p1
       BangPat _ p1 -> goPat acc p1
-      ListPat _ ps -> foldl' goPat acc ps
-      TuplePat _ ps _ -> foldl' goPat acc ps
-      OrPat _ (p1 NE.:| ps) -> foldl' goPat (goPat acc p1) ps
+      ListPat _ ps -> List.foldl' goPat acc ps
+      TuplePat _ ps _ -> List.foldl' goPat acc ps
+      OrPat _ (p1 NE.:| ps) -> List.foldl' goPat (goPat acc p1) ps
       SumPat _ p1 _ _ -> goPat acc p1
       ConPat _ _ details -> case details of
         PrefixCon tyargs args ->
-          let !a1 = foldl' (\a (HsConPatTyArg _ (HsTP _ ty)) -> goType a ty) acc tyargs
-           in foldl' goPat a1 args
-        RecCon (HsRecFields _ flds _) -> foldl' (\a (L _ (HsFieldBind _ _ p1 _)) -> goPat a p1) acc flds
+          let !a1 = List.foldl' (\a (HsConPatTyArg _ (HsTP _ ty)) -> goType a ty) acc tyargs
+           in List.foldl' goPat a1 args
+        RecCon (HsRecFields _ flds _) -> List.foldl' (\a (L _ (HsFieldBind _ _ p1 _)) -> goPat a p1) acc flds
         InfixCon p1 p2 -> goPat (goPat acc p1) p2
       ViewPat _ e1 p1 -> let !a1 = f acc e1 in goPat a1 p1
       SplicePat _ (HsUntypedSpliceExpr _ e1) -> f acc e1
@@ -1760,7 +1761,7 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
 
     goOuterBndrs :: r -> HsOuterTyVarBndrs flag GhcPs -> r
     goOuterBndrs !acc HsOuterImplicit{} = acc
-    goOuterBndrs !acc (HsOuterExplicit _ tvbs) = foldl' goTvb acc tvbs
+    goOuterBndrs !acc (HsOuterExplicit _ tvbs) = List.foldl' goTvb acc tvbs
 
     goTvb :: r -> LHsTyVarBndr flag GhcPs -> r
     goTvb !acc (L _ (HsTvb _ _ _ (HsBndrKind _ k))) = goType acc k
@@ -1770,7 +1771,7 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
       TypeSig _ _ (HsWC _ (L _ (HsSig _ bs ty))) -> goType (goOuterBndrs acc bs) ty
       PatSynSig _ _ (L _ (HsSig _ bs ty)) -> goType (goOuterBndrs acc bs) ty
       ClassOpSig _ _ _ (L _ (HsSig _ bs ty)) -> goType (goOuterBndrs acc bs) ty
-      SpecSig _ _ sts _ -> foldl' (\a (L _ (HsSig _ bs ty)) -> goType (goOuterBndrs a bs) ty) acc sts
+      SpecSig _ _ sts _ -> List.foldl' (\a (L _ (HsSig _ bs ty)) -> goType (goOuterBndrs a bs) ty) acc sts
       SpecInstSig _ (L _ (HsSig _ bs ty)) -> goType (goOuterBndrs acc bs) ty
       _ -> acc
 
@@ -1791,17 +1792,17 @@ foldlExprChildren f !acc0 orig@(L _ e) = case e of
       HsIParamTy _ _ t1 -> goType acc t1
       HsKindSig _ t1 k -> goType (goType acc t1) k
       HsOpTy _ _ t1 _ t2 -> goType (goType acc t1) t2
-      HsTupleTy _ _ ts -> foldl' goType acc ts
-      HsSumTy _ ts -> foldl' goType acc ts
-      HsExplicitListTy _ _ ts -> foldl' goType acc ts
-      HsExplicitTupleTy _ _ ts -> foldl' goType acc ts
-      HsQualTy _ (L _ ctx) ty -> goType (foldl' goType acc ctx) ty
+      HsTupleTy _ _ ts -> List.foldl' goType acc ts
+      HsSumTy _ ts -> List.foldl' goType acc ts
+      HsExplicitListTy _ _ ts -> List.foldl' goType acc ts
+      HsExplicitTupleTy _ _ ts -> List.foldl' goType acc ts
+      HsQualTy _ (L _ ctx) ty -> goType (List.foldl' goType acc ctx) ty
       HsForAllTy _ tele ty ->
         let !a1 = case tele of
-              HsForAllVis _ tvbs -> foldl' goTvb acc tvbs
-              HsForAllInvis _ tvbs -> foldl' goTvb acc tvbs
+              HsForAllVis _ tvbs -> List.foldl' goTvb acc tvbs
+              HsForAllInvis _ tvbs -> List.foldl' goTvb acc tvbs
          in goType a1 ty
-      HsRecTy _ flds -> foldl' (\a (L _ (ConDeclField _ _ ty _)) -> goType a ty) acc flds
+      HsRecTy _ flds -> List.foldl' (\a (L _ (ConDeclField _ _ ty _)) -> goType a ty) acc flds
       HsSpliceTy _ (HsUntypedSpliceExpr _ e1) -> f acc e1
       HsSpliceTy _ HsQuasiQuote{} -> acc
 {-# INLINEABLE foldlExprChildren #-}
@@ -1815,7 +1816,7 @@ foldlExprUniverse f = go
 
 -- | Strict left-fold over the maximal 'LHsExpr' subtrees of an 'LHsDecl'.
 foldlDeclTopExprs :: (r -> LHsExpr GhcPs -> r) -> r -> LHsDecl GhcPs -> r
-foldlDeclTopExprs f !acc d = foldl' f acc (declTopExprs d)
+foldlDeclTopExprs f !acc d = List.foldl' f acc (declTopExprs d)
 {-# INLINE foldlDeclTopExprs #-}
 
 -- | Strict left-fold over every 'LHsExpr' in an 'LHsDecl' in pre-order.
@@ -1836,15 +1837,15 @@ foldlPatChildren f !acc0 orig@(L _ p) = case p of
   AsPat _ _ p1 -> f acc0 p1
   ParPat _ p1 -> f acc0 p1
   BangPat _ p1 -> f acc0 p1
-  ListPat _ ps -> foldl' f acc0 ps
-  TuplePat _ ps _ -> foldl' f acc0 ps
-  OrPat _ (p1 NE.:| ps) -> foldl' f (f acc0 p1) ps
+  ListPat _ ps -> List.foldl' f acc0 ps
+  TuplePat _ ps _ -> List.foldl' f acc0 ps
+  OrPat _ (p1 NE.:| ps) -> List.foldl' f (f acc0 p1) ps
   SumPat _ p1 _ _ -> f acc0 p1
-  ConPat _ _ (PrefixCon [] args) -> foldl' f acc0 args
+  ConPat _ _ (PrefixCon [] args) -> List.foldl' f acc0 args
   ConPat _ _ (InfixCon p1 p2) -> let !acc1 = f acc0 p1 in f acc1 p2
   ConPat _ _ (RecCon (HsRecFields _ flds _)) ->
-    foldl' (\acc (L _ (HsFieldBind _ _ p1 _)) -> f acc p1) acc0 flds
-  _ -> foldl' f acc0 (patChildren orig)
+    List.foldl' (\acc (L _ (HsFieldBind _ _ p1 _)) -> f acc p1) acc0 flds
+  _ -> List.foldl' f acc0 (patChildren orig)
 {-# INLINEABLE foldlPatChildren #-}
 
 -- | Strict left-fold over the immediate maximal 'LHsType' children of an 'LHsType',
@@ -1868,18 +1869,18 @@ foldlTypeChildren f !acc0 orig@(L _ t) = case t of
   HsIParamTy _ _ t1 -> f acc0 t1
   HsKindSig _ t1 k -> let !acc1 = f acc0 t1 in f acc1 k
   HsOpTy _ _ t1 _ t2 -> let !acc1 = f acc0 t1 in f acc1 t2
-  HsTupleTy _ _ ts -> foldl' f acc0 ts
-  HsSumTy _ ts -> foldl' f acc0 ts
-  HsExplicitListTy _ _ ts -> foldl' f acc0 ts
-  HsExplicitTupleTy _ _ ts -> foldl' f acc0 ts
-  HsQualTy _ (L _ ctx) ty -> let !a1 = foldl' f acc0 ctx in f a1 ty
+  HsTupleTy _ _ ts -> List.foldl' f acc0 ts
+  HsSumTy _ ts -> List.foldl' f acc0 ts
+  HsExplicitListTy _ _ ts -> List.foldl' f acc0 ts
+  HsExplicitTupleTy _ _ ts -> List.foldl' f acc0 ts
+  HsQualTy _ (L _ ctx) ty -> let !a1 = List.foldl' f acc0 ctx in f a1 ty
   HsForAllTy _ tele ty ->
     let !a1 = case tele of
-          HsForAllVis _ tvbs -> foldl' goTvb acc0 tvbs
-          HsForAllInvis _ tvbs -> foldl' goTvb acc0 tvbs
+          HsForAllVis _ tvbs -> List.foldl' goTvb acc0 tvbs
+          HsForAllInvis _ tvbs -> List.foldl' goTvb acc0 tvbs
      in f a1 ty
-  HsRecTy _ flds -> foldl' (\acc (L _ (ConDeclField _ _ ty _)) -> f acc ty) acc0 flds
-  _ -> foldl' f acc0 (typeChildren orig)
+  HsRecTy _ flds -> List.foldl' (\acc (L _ (ConDeclField _ _ ty _)) -> f acc ty) acc0 flds
+  _ -> List.foldl' f acc0 (typeChildren orig)
   where
     goTvb :: r -> LHsTyVarBndr flag GhcPs -> r
     goTvb !acc (L _ (HsTvb _ _ _ (HsBndrKind _ k))) = f acc k
@@ -1888,7 +1889,7 @@ foldlTypeChildren f !acc0 orig@(L _ t) = case t of
 
 -- | Strict left-fold over all 'LPat' nodes in a declaration in pre-order.
 foldlDeclPats :: (r -> LPat GhcPs -> r) -> r -> LHsDecl GhcPs -> r
-foldlDeclPats f !acc d = foldl' go acc (declTopPats d)
+foldlDeclPats f !acc d = List.foldl' go acc (declTopPats d)
   where
     go !a p = let !a1 = f a p in foldlPatChildren go a1 p
 {-# INLINE foldlDeclPats #-}
@@ -1917,27 +1918,27 @@ foldlDeclRdrNames f = goDecl
       ValD _ b -> goBind acc b
       SigD _ s -> goSig acc s
       KindSigD _ (StandaloneKindSig _ r st) -> goSigType (f acc r) st
-      DefD _ (DefaultDecl _ mr ts) -> foldl' goType (maybe acc (f acc) mr) ts
+      DefD _ (DefaultDecl _ mr ts) -> List.foldl' goType (maybe acc (f acc) mr) ts
       ForD _ fd -> case fd of
         ForeignImport _ r st _ -> goSigType (f acc r) st
         ForeignExport _ r st _ -> goSigType (f acc r) st
-      WarningD _ (Warnings _ ws) -> foldl' goWarn acc ws
+      WarningD _ (Warnings _ ws) -> List.foldl' goWarn acc ws
       AnnD _ (HsAnnotation _ prov e) ->
         let !a1 = case prov of
               ValueAnnProvenance r -> f acc r
               TypeAnnProvenance r -> f acc r
               ModuleAnnProvenance -> acc
          in goExpr a1 e
-      RuleD _ (HsRules _ rs) -> foldl' goRule acc rs
+      RuleD _ (HsRules _ rs) -> List.foldl' goRule acc rs
       SpliceD _ (SpliceDecl _ (L _ sp) _) -> goSplice acc sp
       DocD{} -> acc
       RoleAnnotD _ (RoleAnnotDecl _ r _) -> f acc r
 
-    goWarn !acc (L _ (Warning _ rs _)) = foldl' f acc rs
+    goWarn !acc (L _ (Warning _ rs _)) = List.foldl' f acc rs
 
     goRule !acc (L _ (HsRule _ _ _ mtvs tmvs lhs rhs)) =
-      let !a1 = maybe acc (foldl' goTvb acc) mtvs
-          !a2 = foldl' goRuleBndr a1 tmvs
+      let !a1 = maybe acc (List.foldl' goTvb acc) mtvs
+          !a2 = List.foldl' goRuleBndr a1 tmvs
           !a3 = goExpr a2 lhs
        in goExpr a3 rhs
 
@@ -1949,23 +1950,23 @@ foldlDeclRdrNames f = goDecl
       SynDecl _ r qtvs _ rhs -> goType (goQTyVars (f acc r) qtvs) rhs
       DataDecl _ r qtvs _ defn -> goDataDefn (goQTyVars (f acc r) qtvs) defn
       ClassDecl _ mctx r qtvs _ fds sigs meths ats atdefs _ ->
-        let !a1 = maybe acc (foldl' goType acc . unLoc) mctx
+        let !a1 = maybe acc (List.foldl' goType acc . unLoc) mctx
             !a2 = goQTyVars (f a1 r) qtvs
-            !a3 = foldl' (\a (L _ (FunDep _ xs ys)) -> foldl' f (foldl' f a xs) ys) a2 fds
-            !a4 = foldl' (\a (L _ s) -> goSig a s) a3 sigs
-            !a5 = foldl' (\a (L _ b) -> goBind a b) a4 meths
-            !a6 = foldl' (\a (L _ fd) -> goFamilyDecl a fd) a5 ats
-         in foldl' (\a (L _ tfi) -> goTyFamInstDecl a tfi) a6 atdefs
+            !a3 = List.foldl' (\a (L _ (FunDep _ xs ys)) -> List.foldl' f (List.foldl' f a xs) ys) a2 fds
+            !a4 = List.foldl' (\a (L _ s) -> goSig a s) a3 sigs
+            !a5 = List.foldl' (\a (L _ b) -> goBind a b) a4 meths
+            !a6 = List.foldl' (\a (L _ fd) -> goFamilyDecl a fd) a5 ats
+         in List.foldl' (\a (L _ tfi) -> goTyFamInstDecl a tfi) a6 atdefs
 
     goFamilyDecl !acc (FamilyDecl _ info _ r qtvs _ (L _ res) minj) =
       let !a1 = goFamilyInfo acc info
           !a2 = goQTyVars (f a1 r) qtvs
           !a3 = goFamResSig a2 res
        in case minj of
-            Just (L _ (InjectivityAnn _ r1 rs)) -> foldl' f (f a3 r1) rs
+            Just (L _ (InjectivityAnn _ r1 rs)) -> List.foldl' f (f a3 r1) rs
             Nothing -> a3
 
-    goFamilyInfo !acc (ClosedTypeFamily (Just eqns)) = foldl' (\a (L _ eq) -> goFamEqn goType a eq) acc eqns
+    goFamilyInfo !acc (ClosedTypeFamily (Just eqns)) = List.foldl' (\a (L _ eq) -> goFamEqn goType a eq) acc eqns
     goFamilyInfo !acc _ = acc
 
     goFamResSig !acc (KindSig _ k) = goType acc k
@@ -1975,7 +1976,7 @@ foldlDeclRdrNames f = goDecl
     goFamEqn :: (r -> rhs -> r) -> r -> FamEqn GhcPs rhs -> r
     goFamEqn frhs !acc (FamEqn _ r bndrs pats _ rhs) =
       let !a1 = goOuterBndrs (f acc r) bndrs
-          !a2 = foldl' goHsArg a1 pats
+          !a2 = List.foldl' goHsArg a1 pats
        in frhs a2 rhs
 
     goHsArg !acc (HsValArg _ ty) = goType acc ty
@@ -1983,42 +1984,42 @@ foldlDeclRdrNames f = goDecl
     goHsArg !acc HsArgPar{} = acc
 
     goDataDefn !acc (HsDataDefn _ mctx _ mkind cons derivs) =
-      let !a1 = maybe acc (foldl' goType acc . unLoc) mctx
+      let !a1 = maybe acc (List.foldl' goType acc . unLoc) mctx
           !a2 = maybe a1 (goType a1) mkind
           !a3 = case cons of
             NewTypeCon c -> goConDecl a2 c
-            DataTypeCons _ cs -> foldl' goConDecl a2 cs
-       in foldl' goDerivingClause a3 derivs
+            DataTypeCons _ cs -> List.foldl' goConDecl a2 cs
+       in List.foldl' goDerivingClause a3 derivs
 
     goConDecl !acc (L _ cd) = case cd of
       ConDeclGADT _ nms (L _ bndrs) mctx args res _ ->
-        let !a1 = foldl' f acc nms
+        let !a1 = List.foldl' f acc nms
             !a2 = goOuterBndrs a1 bndrs
-            !a3 = maybe a2 (foldl' goType a2 . unLoc) mctx
+            !a3 = maybe a2 (List.foldl' goType a2 . unLoc) mctx
             !a4 = goGADTArgs a3 args
          in goType a4 res
       ConDeclH98 _ nm _ exTvs mctx args _ ->
-        let !a1 = foldl' goTvb (f acc nm) exTvs
-            !a2 = maybe a1 (foldl' goType a1 . unLoc) mctx
+        let !a1 = List.foldl' goTvb (f acc nm) exTvs
+            !a2 = maybe a1 (List.foldl' goType a1 . unLoc) mctx
          in goH98Args a2 args
 
-    goGADTArgs !acc (PrefixConGADT _ args) = foldl' goScaled acc args
-    goGADTArgs !acc (RecConGADT _ (L _ flds)) = foldl' goConDeclField acc flds
+    goGADTArgs !acc (PrefixConGADT _ args) = List.foldl' goScaled acc args
+    goGADTArgs !acc (RecConGADT _ (L _ flds)) = List.foldl' goConDeclField acc flds
 
-    goH98Args !acc (PrefixCon _ args) = foldl' goScaled acc args
-    goH98Args !acc (RecCon (L _ flds)) = foldl' goConDeclField acc flds
+    goH98Args !acc (PrefixCon _ args) = List.foldl' goScaled acc args
+    goH98Args !acc (RecCon (L _ flds)) = List.foldl' goConDeclField acc flds
     goH98Args !acc (InfixCon a b) = goScaled (goScaled acc a) b
 
     goScaled !acc (HsScaled arr ty) = goType (goTyArrow acc arr) ty
 
     goConDeclField !acc (L _ (ConDeclField _ flds ty _)) =
-      goType (foldl' (\a (L _ (FieldOcc _ r)) -> f a r) acc flds) ty
+      goType (List.foldl' (\a (L _ (FieldOcc _ r)) -> f a r) acc flds) ty
 
     goDerivingClause !acc (L _ (HsDerivingClause _ mstrat (L _ tys))) =
       let !a1 = maybe acc (goDerivStrat acc) mstrat
        in case tys of
             DctSingle _ st -> goSigType a1 st
-            DctMulti _ sts -> foldl' goSigType a1 sts
+            DctMulti _ sts -> List.foldl' goSigType a1 sts
 
     goDerivStrat !acc (L _ (ViaStrategy (XViaStrategyPs _ st))) = goSigType acc st
     goDerivStrat !acc _ = acc
@@ -2026,10 +2027,10 @@ foldlDeclRdrNames f = goDecl
     goInstDecl !acc = \case
       ClsInstD _ (ClsInstDecl _ polyTy binds sigs tfis dfis _) ->
         let !a1 = goSigType acc polyTy
-            !a2 = foldl' (\a (L _ b) -> goBind a b) a1 binds
-            !a3 = foldl' (\a (L _ s) -> goSig a s) a2 sigs
-            !a4 = foldl' (\a (L _ tfi) -> goTyFamInstDecl a tfi) a3 tfis
-         in foldl' (\a (L _ dfi) -> goDataFamInstDecl a dfi) a4 dfis
+            !a2 = List.foldl' (\a (L _ b) -> goBind a b) a1 binds
+            !a3 = List.foldl' (\a (L _ s) -> goSig a s) a2 sigs
+            !a4 = List.foldl' (\a (L _ tfi) -> goTyFamInstDecl a tfi) a3 tfis
+         in List.foldl' (\a (L _ dfi) -> goDataFamInstDecl a dfi) a4 dfis
       DataFamInstD _ d -> goDataFamInstDecl acc d
       TyFamInstD _ t -> goTyFamInstDecl acc t
 
@@ -2037,21 +2038,21 @@ foldlDeclRdrNames f = goDecl
     goDataFamInstDecl !acc (DataFamInstDecl eqn) = goFamEqn goDataDefn acc eqn
 
     goSig !acc = \case
-      TypeSig _ rs (HsWC _ st) -> goSigType (foldl' f acc rs) st
-      PatSynSig _ rs st -> goSigType (foldl' f acc rs) st
-      ClassOpSig _ _ rs st -> goSigType (foldl' f acc rs) st
-      FixSig _ (FixitySig _ rs _) -> foldl' f acc rs
+      TypeSig _ rs (HsWC _ st) -> goSigType (List.foldl' f acc rs) st
+      PatSynSig _ rs st -> goSigType (List.foldl' f acc rs) st
+      ClassOpSig _ _ rs st -> goSigType (List.foldl' f acc rs) st
+      FixSig _ (FixitySig _ rs _) -> List.foldl' f acc rs
       InlineSig _ r _ -> f acc r
-      SpecSig _ r sts _ -> foldl' goSigType (f acc r) sts
+      SpecSig _ r sts _ -> List.foldl' goSigType (f acc r) sts
       SpecInstSig _ st -> goSigType acc st
       MinimalSig _ bf -> goBoolForm acc bf
       SCCFunSig _ r _ -> f acc r
-      CompleteMatchSig _ rs mr -> maybe id (flip f) mr (foldl' f acc rs)
+      CompleteMatchSig _ rs mr -> maybe id (flip f) mr (List.foldl' f acc rs)
 
     goBoolForm !acc (L _ bf) = case bf of
       Var r -> f acc r
-      And bs -> foldl' goBoolForm acc bs
-      Or bs -> foldl' goBoolForm acc bs
+      And bs -> List.foldl' goBoolForm acc bs
+      Or bs -> List.foldl' goBoolForm acc bs
       Parens b -> goBoolForm acc b
 
     goBind !acc = \case
@@ -2063,9 +2064,9 @@ foldlDeclRdrNames f = goDecl
       VarBind _ _ e -> goExpr acc e
       PatSynBind _ (PSB _ r args pat dir) ->
         let !a1 = case args of
-              PrefixCon _ rs -> foldl' f (f acc r) rs
+              PrefixCon _ rs -> List.foldl' f (f acc r) rs
               InfixCon r1 r2 -> f (f (f acc r) r1) r2
-              RecCon flds -> foldl' (\a (RecordPatSynField (FieldOcc _ r1) r2) -> f (f a r1) r2) (f acc r) flds
+              RecCon flds -> List.foldl' (\a (RecordPatSynField (FieldOcc _ r1) r2) -> f (f a r1) r2) (f acc r) flds
             !a2 = goPat a1 pat
          in case dir of
               ExplicitBidirectional mg -> goMG a2 mg
@@ -2073,13 +2074,13 @@ foldlDeclRdrNames f = goDecl
 
     goLocalBinds !acc = \case
       HsValBinds _ (ValBinds _ binds sigs) ->
-        foldl' (\a (L _ s) -> goSig a s) (foldl' (\a (L _ b) -> goBind a b) acc binds) sigs
+        List.foldl' (\a (L _ s) -> goSig a s) (List.foldl' (\a (L _ b) -> goBind a b) acc binds) sigs
       HsIPBinds _ (IPBinds _ binds) ->
-        foldl' (\a (L _ (IPBind _ _ e)) -> goExpr a e) acc binds
+        List.foldl' (\a (L _ (IPBind _ _ e)) -> goExpr a e) acc binds
       EmptyLocalBinds{} -> acc
 
-    goMG !acc (MG _ (L _ alts)) = foldl' (goMatch goExpr) acc alts
-    goMGCmd !acc (MG _ (L _ alts)) = foldl' (goMatch goCmd) acc alts
+    goMG !acc (MG _ (L _ alts)) = List.foldl' (goMatch goExpr) acc alts
+    goMGCmd !acc (MG _ (L _ alts)) = List.foldl' (goMatch goCmd) acc alts
 
     goMatchCtxt !acc (FunRhs r _ _ _) = f acc r
     goMatchCtxt !acc (StmtCtxt (PatGuard c)) = goMatchCtxt acc c
@@ -2088,16 +2089,16 @@ foldlDeclRdrNames f = goDecl
     goMatch :: (r -> body -> r) -> r -> LMatch GhcPs body -> r
     goMatch fb !acc (L _ (Match _ ctxt (L _ pats) grhss)) =
       let !a1 = goMatchCtxt acc ctxt
-          !a2 = foldl' goPat a1 pats
+          !a2 = List.foldl' goPat a1 pats
        in goGRHSs fb a2 grhss
 
     goGRHSs :: (r -> body -> r) -> r -> GRHSs GhcPs body -> r
     goGRHSs fb !acc (GRHSs _ grhss binds) =
-      goLocalBinds (foldl' (goGRHS fb) acc grhss) binds
+      goLocalBinds (List.foldl' (goGRHS fb) acc grhss) binds
 
     goGRHS :: (r -> body -> r) -> r -> LGRHS GhcPs body -> r
     goGRHS fb !acc (L _ (GRHS _ stmts body)) =
-      fb (foldl' (goStmt goExpr) acc stmts) body
+      fb (List.foldl' (goStmt goExpr) acc stmts) body
 
     goStmt :: (r -> body -> r) -> r -> LStmtLR GhcPs GhcPs body -> r
     goStmt fb !acc (L _ s) = case s of
@@ -2106,11 +2107,11 @@ foldlDeclRdrNames f = goDecl
       BodyStmt _ body _ _ -> fb acc body
       LetStmt _ binds -> goLocalBinds acc binds
       ParStmt _ blocks _ _ ->
-        foldl' (\a (ParStmtBlock _ stmts _ _) -> foldl' (goStmt goExpr) a stmts) acc blocks
+        List.foldl' (\a (ParStmtBlock _ stmts _ _) -> List.foldl' (goStmt goExpr) a stmts) acc blocks
       TransStmt _ _ stmts _ using mby _ _ _ ->
-        let !a1 = goExpr (foldl' (goStmt goExpr) acc stmts) using
+        let !a1 = goExpr (List.foldl' (goStmt goExpr) acc stmts) using
          in maybe a1 (goExpr a1) mby
-      RecStmt _ (L _ stmts) _ _ _ _ _ -> foldl' (goStmt fb) acc stmts
+      RecStmt _ (L _ stmts) _ _ _ _ _ -> List.foldl' (goStmt fb) acc stmts
 
     goExpr !acc (L _ e) = case e of
       HsVar _ r -> f acc r
@@ -2127,8 +2128,8 @@ foldlDeclRdrNames f = goDecl
       SectionL _ e1 e2 -> goExpr (goExpr acc e1) e2
       SectionR _ e1 e2 -> goExpr (goExpr acc e1) e2
       HsIf _ e1 e2 e3 -> goExpr (goExpr (goExpr acc e1) e2) e3
-      ExplicitList _ es -> foldl' goExpr acc es
-      ExplicitTuple _ args _ -> foldl' (\a arg -> case arg of Present _ e1 -> goExpr a e1; Missing _ -> a) acc args
+      ExplicitList _ es -> List.foldl' goExpr acc es
+      ExplicitTuple _ args _ -> List.foldl' (\a arg -> case arg of Present _ e1 -> goExpr a e1; Missing _ -> a) acc args
       ExplicitSum _ _ _ e1 -> goExpr acc e1
       HsGetField _ e1 _ -> goExpr acc e1
       HsStatic _ e1 -> goExpr acc e1
@@ -2139,18 +2140,18 @@ foldlDeclRdrNames f = goDecl
       HsUntypedBracket _ q -> goQuote acc q
       HsLam _ _ mg -> goMG acc mg
       HsCase _ e1 mg -> goMG (goExpr acc e1) mg
-      HsMultiIf _ grhss -> foldl' (goGRHS goExpr) acc grhss
+      HsMultiIf _ grhss -> List.foldl' (goGRHS goExpr) acc grhss
       HsLet _ binds e1 -> goExpr (goLocalBinds acc binds) e1
-      HsDo _ _ (L _ stmts) -> foldl' (goStmt goExpr) acc stmts
+      HsDo _ _ (L _ stmts) -> List.foldl' (goStmt goExpr) acc stmts
       RecordCon _ r (HsRecFields _ flds _) ->
-        foldl' (\a (L _ (HsFieldBind _ (L _ (FieldOcc _ fr)) e1 _)) -> goExpr (f a fr) e1) (f acc r) flds
+        List.foldl' (\a (L _ (HsFieldBind _ (L _ (FieldOcc _ fr)) e1 _)) -> goExpr (f a fr) e1) (f acc r) flds
       RecordUpd _ e1 flds ->
         let !a1 = goExpr acc e1
          in case flds of
               RegularRecUpdFields _ fs ->
-                foldl' (\a (L _ (HsFieldBind _ (L _ (FieldOcc _ fr)) e2 _)) -> goExpr (f a fr) e2) a1 fs
+                List.foldl' (\a (L _ (HsFieldBind _ (L _ (FieldOcc _ fr)) e2 _)) -> goExpr (f a fr) e2) a1 fs
               OverloadedRecUpdFields _ fs ->
-                foldl' (\a (L _ (HsFieldBind _ _ e2 _)) -> goExpr a e2) a1 fs
+                List.foldl' (\a (L _ (HsFieldBind _ _ e2 _)) -> goExpr a e2) a1 fs
       ArithSeq _ _ info -> case info of
         From e1 -> goExpr acc e1
         FromThen e1 e2 -> goExpr (goExpr acc e1) e2
@@ -2161,7 +2162,7 @@ foldlDeclRdrNames f = goDecl
       HsProc _ pat cmdTop -> goCmdTop (goPat acc pat) cmdTop
       HsEmbTy _ (HsWC _ ty) -> goType acc ty
       HsForAll _ tele e1 -> goExpr (goTele acc tele) e1
-      HsQual _ (L _ ctx) e1 -> goExpr (foldl' goExpr acc ctx) e1
+      HsQual _ (L _ ctx) e1 -> goExpr (List.foldl' goExpr acc ctx) e1
       HsFunArr _ arr e1 e2 ->
         let !a1 = case arr of HsExplicitMult _ m -> goExpr acc m; _ -> acc
          in goExpr (goExpr a1 e1) e2
@@ -2172,41 +2173,41 @@ foldlDeclRdrNames f = goDecl
     goQuote !acc = \case
       ExpBr _ e1 -> goExpr acc e1
       PatBr _ p -> goPat acc p
-      DecBrL _ ds -> foldl' goDecl acc ds
+      DecBrL _ ds -> List.foldl' goDecl acc ds
       DecBrG _ g -> goGroup acc g
       TypBr _ ty -> goType acc ty
       VarBr _ _ r -> f acc r
 
     goGroup !acc (HsGroup _ (ValBinds _ binds sigs) splcds tyclds derivds fixds defds fords warnds annds ruleds _) =
-      let !a1 = foldl' (\a (L _ s) -> goSig a s) (foldl' (\a (L _ b) -> goBind a b) acc binds) sigs
-          !a2 = foldl' (\a (L _ (SpliceDecl _ (L _ sp) _)) -> goSplice a sp) a1 splcds
-          !a3 = foldl' goTyClGroup a2 tyclds
-          !a4 = foldl' (\a (L _ dd) -> goDecl a (noLocA (DerivD noExtField dd))) a3 derivds
-          !a5 = foldl' (\a (L _ (FixitySig _ rs _)) -> foldl' f a rs) a4 fixds
-          !a6 = foldl' (\a (L _ dd) -> goDecl a (noLocA (DefD noExtField dd))) a5 defds
-          !a7 = foldl' (\a (L _ fd) -> goDecl a (noLocA (ForD noExtField fd))) a6 fords
-          !a8 = foldl' (\a (L _ wd) -> goDecl a (noLocA (WarningD noExtField wd))) a7 warnds
-          !a9 = foldl' (\a (L _ ad) -> goDecl a (noLocA (AnnD noExtField ad))) a8 annds
-       in foldl' (\a (L _ rd) -> goDecl a (noLocA (RuleD noExtField rd))) a9 ruleds
+      let !a1 = List.foldl' (\a (L _ s) -> goSig a s) (List.foldl' (\a (L _ b) -> goBind a b) acc binds) sigs
+          !a2 = List.foldl' (\a (L _ (SpliceDecl _ (L _ sp) _)) -> goSplice a sp) a1 splcds
+          !a3 = List.foldl' goTyClGroup a2 tyclds
+          !a4 = List.foldl' (\a (L _ dd) -> goDecl a (noLocA (DerivD noExtField dd))) a3 derivds
+          !a5 = List.foldl' (\a (L _ (FixitySig _ rs _)) -> List.foldl' f a rs) a4 fixds
+          !a6 = List.foldl' (\a (L _ dd) -> goDecl a (noLocA (DefD noExtField dd))) a5 defds
+          !a7 = List.foldl' (\a (L _ fd) -> goDecl a (noLocA (ForD noExtField fd))) a6 fords
+          !a8 = List.foldl' (\a (L _ wd) -> goDecl a (noLocA (WarningD noExtField wd))) a7 warnds
+          !a9 = List.foldl' (\a (L _ ad) -> goDecl a (noLocA (AnnD noExtField ad))) a8 annds
+       in List.foldl' (\a (L _ rd) -> goDecl a (noLocA (RuleD noExtField rd))) a9 ruleds
 
     goTyClGroup !acc (TyClGroup _ tyclds roles kisigs instds) =
-      let !a1 = foldl' (\a (L _ td) -> goTyClDecl a td) acc tyclds
-          !a2 = foldl' (\a (L _ (RoleAnnotDecl _ r _)) -> f a r) a1 roles
-          !a3 = foldl' (\a (L _ (StandaloneKindSig _ r st)) -> goSigType (f a r) st) a2 kisigs
-       in foldl' (\a (L _ ind) -> goInstDecl a ind) a3 instds
+      let !a1 = List.foldl' (\a (L _ td) -> goTyClDecl a td) acc tyclds
+          !a2 = List.foldl' (\a (L _ (RoleAnnotDecl _ r _)) -> f a r) a1 roles
+          !a3 = List.foldl' (\a (L _ (StandaloneKindSig _ r st)) -> goSigType (f a r) st) a2 kisigs
+       in List.foldl' (\a (L _ ind) -> goInstDecl a ind) a3 instds
 
     goCmdTop !acc (L _ (HsCmdTop _ cmd)) = goCmd acc cmd
 
     goCmd !acc (L _ c) = case c of
       HsCmdArrApp _ e1 e2 _ _ -> goExpr (goExpr acc e1) e2
-      HsCmdArrForm _ e1 _ cmds -> foldl' goCmdTop (goExpr acc e1) cmds
+      HsCmdArrForm _ e1 _ cmds -> List.foldl' goCmdTop (goExpr acc e1) cmds
       HsCmdApp _ cmd e1 -> goExpr (goCmd acc cmd) e1
       HsCmdLam _ _ mg -> goMGCmd acc mg
       HsCmdPar _ cmd -> goCmd acc cmd
       HsCmdCase _ e1 mg -> goMGCmd (goExpr acc e1) mg
       HsCmdIf _ _ e1 c1 c2 -> goCmd (goCmd (goExpr acc e1) c1) c2
       HsCmdLet _ binds cmd -> goCmd (goLocalBinds acc binds) cmd
-      HsCmdDo _ (L _ stmts) -> foldl' (goStmt goCmd) acc stmts
+      HsCmdDo _ (L _ stmts) -> List.foldl' (goStmt goCmd) acc stmts
 
     goPat !acc (L _ p) = case p of
       WildPat{} -> acc
@@ -2217,15 +2218,15 @@ foldlDeclRdrNames f = goDecl
       AsPat _ r p1 -> goPat (f acc r) p1
       ParPat _ p1 -> goPat acc p1
       BangPat _ p1 -> goPat acc p1
-      ListPat _ ps -> foldl' goPat acc ps
-      TuplePat _ ps _ -> foldl' goPat acc ps
-      OrPat _ (p1 NE.:| ps) -> foldl' goPat (goPat acc p1) ps
+      ListPat _ ps -> List.foldl' goPat acc ps
+      TuplePat _ ps _ -> List.foldl' goPat acc ps
+      OrPat _ (p1 NE.:| ps) -> List.foldl' goPat (goPat acc p1) ps
       SumPat _ p1 _ _ -> goPat acc p1
       ConPat _ r details -> case details of
         PrefixCon tyargs args ->
-          foldl' goPat (foldl' (\a (HsConPatTyArg _ (HsTP _ ty)) -> goType a ty) (f acc r) tyargs) args
+          List.foldl' goPat (List.foldl' (\a (HsConPatTyArg _ (HsTP _ ty)) -> goType a ty) (f acc r) tyargs) args
         RecCon (HsRecFields _ flds _) ->
-          foldl' (\a (L _ (HsFieldBind _ (L _ (FieldOcc _ fr)) p1 _)) -> goPat (f a fr) p1) (f acc r) flds
+          List.foldl' (\a (L _ (HsFieldBind _ (L _ (FieldOcc _ fr)) p1 _)) -> goPat (f a fr) p1) (f acc r) flds
         InfixCon p1 p2 -> goPat (goPat (f acc r) p1) p2
       ViewPat _ e1 p1 -> goPat (goExpr acc e1) p1
       SplicePat _ sp -> goSplice acc sp
@@ -2249,26 +2250,26 @@ foldlDeclRdrNames f = goDecl
       HsIParamTy _ _ t1 -> goType acc t1
       HsKindSig _ t1 k -> goType (goType acc t1) k
       HsOpTy _ _ t1 r t2 -> goType (f (goType acc t1) r) t2
-      HsTupleTy _ _ ts -> foldl' goType acc ts
-      HsSumTy _ ts -> foldl' goType acc ts
-      HsExplicitListTy _ _ ts -> foldl' goType acc ts
-      HsExplicitTupleTy _ _ ts -> foldl' goType acc ts
-      HsQualTy _ (L _ ctx) ty -> goType (foldl' goType acc ctx) ty
+      HsTupleTy _ _ ts -> List.foldl' goType acc ts
+      HsSumTy _ ts -> List.foldl' goType acc ts
+      HsExplicitListTy _ _ ts -> List.foldl' goType acc ts
+      HsExplicitTupleTy _ _ ts -> List.foldl' goType acc ts
+      HsQualTy _ (L _ ctx) ty -> goType (List.foldl' goType acc ctx) ty
       HsForAllTy _ tele ty -> goType (goTele acc tele) ty
-      HsRecTy _ flds -> foldl' goConDeclField acc flds
+      HsRecTy _ flds -> List.foldl' goConDeclField acc flds
       HsSpliceTy _ sp -> goSplice acc sp
 
     goTyArrow !acc (HsExplicitMult _ m) = goType acc m
     goTyArrow !acc _ = acc
 
-    goTele !acc (HsForAllVis _ tvbs) = foldl' goTvb acc tvbs
-    goTele !acc (HsForAllInvis _ tvbs) = foldl' goTvb acc tvbs
+    goTele !acc (HsForAllVis _ tvbs) = List.foldl' goTvb acc tvbs
+    goTele !acc (HsForAllInvis _ tvbs) = List.foldl' goTvb acc tvbs
 
     goOuterBndrs :: r -> HsOuterTyVarBndrs flag GhcPs -> r
     goOuterBndrs !acc HsOuterImplicit{} = acc
-    goOuterBndrs !acc (HsOuterExplicit _ tvbs) = foldl' goTvb acc tvbs
+    goOuterBndrs !acc (HsOuterExplicit _ tvbs) = List.foldl' goTvb acc tvbs
 
-    goQTyVars !acc (HsQTvs _ tvbs) = foldl' goTvb acc tvbs
+    goQTyVars !acc (HsQTvs _ tvbs) = List.foldl' goTvb acc tvbs
 
     goTvb :: r -> LHsTyVarBndr flag GhcPs -> r
     goTvb !acc (L _ (HsTvb _ _ v k)) =
