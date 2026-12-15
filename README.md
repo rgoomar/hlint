@@ -2,7 +2,7 @@
 
 ## Performance of this fork
 
-This fork lints code as HLint 3.10 (commit `1cc19085`) does, many times faster and with less memory, and fixes some crashes and wrong suggestions. It includes upstream changes up through HLint 3.11 and the migration to `yamlet` ([upstream PR 1740](https://github.com/ndmitchell/hlint/pull/1740)), plus four upstream PRs that are not merged yet. The changes are in [PRs 1 to 48](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
+This fork lints code as HLint 3.10 (commit `1cc19085`) does, many times faster and with less memory, and fixes some crashes and wrong suggestions. It includes upstream changes up through HLint 3.11 and the migration to `yamlet` ([upstream PR 1740](https://github.com/ndmitchell/hlint/pull/1740)), plus four upstream PRs that are not merged yet. The changes are in [PRs 1 to 52](https://github.com/rgoomar/hlint/pulls?q=is%3Apr+is%3Amerged+sort%3Acreated-asc), merged in order. Each PR makes one change, explains why, and measures the effect, so that each change can be proposed upstream on its own.
 
 ### Measurements
 
@@ -20,7 +20,7 @@ On GHC's `compiler/`, the fork reports 9,212 of HLint 3.10's 9,216 ideas, identi
 
 With [#27](https://github.com/rgoomar/hlint/pull/27) removing contention on the global timing map when `--timing` is not set, linting with one thread for each processor (`-j`, 0.77 s, 1.15 GB) is now faster than `-j10` (1.00 s, 0.75 GB), though `-j10` still uses less memory.
 
-On a large codebase (46,321 files, `.hlint.yaml` plus 40 custom rule files), PRs #27 to #47 cut multi-file wall time from 65.6 s to 11.1 s with default threads (and total instructions from 2,538 B after #36 to 889 B) with byte-identical output. For per-process single-file invocations (600 files from the same codebase, one process per file, 18 in parallel), [#44](https://github.com/rgoomar/hlint/pull/44), [#46](https://github.com/rgoomar/hlint/pull/46), [#47](https://github.com/rgoomar/hlint/pull/47), and merging `yamlet` in [#48](https://github.com/rgoomar/hlint/pull/48) cut wall time from 15.4 s to 4.3 s and total CPU time from 220.3 s to 55.2 s (3.99x less CPU than before #44, and 2.33x less CPU than before #27).
+On a large codebase (46,321 files, `.hlint.yaml` plus 40 custom rule files), PRs #27 to #48 cut multi-file wall time from 65.6 s to 11.4 s with default threads (and from 50.5 s to 12.6 s with `-j10`), reducing total instructions from 2,538 B after #36 to 885 B with byte-identical output. For per-process single-file invocations (600 files from the same codebase, one process per file, 18 in parallel), [#44](https://github.com/rgoomar/hlint/pull/44), [#46](https://github.com/rgoomar/hlint/pull/46), [#47](https://github.com/rgoomar/hlint/pull/47), and merging `yamlet` in [#48](https://github.com/rgoomar/hlint/pull/48) cut wall time from 15.4 s to 4.3 s and total CPU time from 220.3 s to 55.2 s (3.99x less CPU than before #44, and 2.33x less CPU than before #27).
 
 ### The changes
 
@@ -91,7 +91,7 @@ Open upstream PRs, included with only the changes needed to apply them:
 | [#24](https://github.com/rgoomar/hlint/pull/24) | Keep the sign of a negative literal in "Use underscore" under `LexicalNegation` | HLint PR 1704 |
 | [#25](https://github.com/rgoomar/hlint/pull/25) | Allow `!include` in YAML configuration files | HLint PR 1633 |
 
-[#1](https://github.com/rgoomar/hlint/pull/1) fixes two hints that HLint reported on its own source, which made CI fail.
+[#1](https://github.com/rgoomar/hlint/pull/1) fixes two hints that HLint reported on its own source, which made CI fail. [#50](https://github.com/rgoomar/hlint/pull/50), [#51](https://github.com/rgoomar/hlint/pull/51), and [#52](https://github.com/rgoomar/hlint/pull/52) fix GHC 9.8 and Windows CI checks and regenerate `hints.md`.
 
 ### How it was measured
 
