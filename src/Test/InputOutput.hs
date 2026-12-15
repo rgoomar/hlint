@@ -47,7 +47,7 @@ testInputOutput main = do
                     createDirectoryLink target name
                 checkInputOutput main io{name= "_" ++ takeBaseName file ++ "_" ++ show i}
                 liftIO $ mapM_ (removeDirectoryLink . fst) links
-        liftIO $ mapM_ (removeFile . fst) $ concatMap files ios
+        liftIO $ mapM_ (removeFile . fst) $ concat [files io | io <- ios, os /= "mingw32" || null (links io)]
 
 data InputOutput = InputOutput
     {name :: String
