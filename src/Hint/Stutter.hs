@@ -45,8 +45,10 @@ import Data.Map as Map
 -}
 
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE ImportQualifiedPost #-}
 module Hint.Stutter(stutterHint) where
 
+import Data.List qualified as List
 import Hint.Type(DeclHint,Idea,Note(..),Severity(..),rawIdea)
 import GHC.Util(Scope,possModules,importedUnqualified)
 
@@ -61,7 +63,7 @@ import Language.Haskell.GhclibParserEx.GHC.Utils.Outputable
 
 stutterHint :: DeclHint
 stutterHint scope _ decl =
-  case foldl' go [] (declTopTypes decl) of
+  case List.foldl' go [] (declTopTypes decl) of
     [] -> []
     [a] -> [a]
     xs -> reverse xs

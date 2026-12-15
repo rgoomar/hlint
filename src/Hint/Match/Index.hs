@@ -40,6 +40,7 @@ import Data.IntMap.Strict qualified as IntMap
 import Data.IntSet (IntSet)
 import Data.IntSet qualified as IntSet
 import Data.List (minimumBy, sort)
+import Data.List qualified as List
 import Data.List.Extra (merge, zipFrom, zipWithFrom)
 import Data.Ord (comparing)
 import Data.Vector (Vector)
@@ -165,7 +166,7 @@ buildRuleIndex lhsOf rules =
       !unancIds = V.generate numRootTags (\t -> [i | (i, rt) <- unanchored, fitsRoot rt t])
       !unancRules = V.map (map (ruleVec V.!)) unancIds
       !anchorVec = V.generate numNames (\n -> IntMap.findWithDefault [] n anchoredMap)
-      !maskVec = V.map (foldl' (\acc (AnchorRule _ rr _) -> acc .|. ruleRootMask rr) 0) anchorVec
+      !maskVec = V.map (List.foldl' (\acc (AnchorRule _ rr _) -> acc .|. ruleRootMask rr) 0) anchorVec
       !globalMask = V.foldl' (.|.) 0 maskVec
    in RuleIndex
     { ruleById = ruleVec
@@ -259,7 +260,7 @@ subjects index root = snd (go Nothing root) []
            in (names, \rest -> Subject parent x names rt : d0 (d1 rest))
         cs ->
           let kids = zipWithFrom (\i c -> go (Just (i, x)) c) 0 cs
-              !names = combineOwn x (foldl' (\acc (n, _) -> IntSet.union acc n) IntSet.empty kids)
+              !names = combineOwn x (List.foldl' (\acc (n, _) -> IntSet.union acc n) IntSet.empty kids)
               !rt = exprRootTag (unLoc x)
               emit rest = Subject parent x names rt : foldr (\(_, d) acc -> d acc) rest kids
            in (names, emit)
